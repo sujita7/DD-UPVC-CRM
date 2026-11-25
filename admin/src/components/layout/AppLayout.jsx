@@ -4,7 +4,7 @@ import { useAuth } from "../../context/AuthContext";
 import logoImg from "../../public/ddupvc-logo.jpeg";
 
 const groups = [
-  { title: "OVERVIEW", items: [["Dashboard","▦","/dashboard"],["Admin Panel","⌘","/admin"]] },
+  { title: "OVERVIEW", items: [["Dashboard","▦","/dashboard"]] },
   { title: "COMMERCIAL", items: [["CRM & Customers","♙","/customers"],["Quotations & Costing","▤","/quotations"],["Sales & Orders","▣","/sales"],["Proforma Invoice","▧","/proforma"]] },
   { title: "OPERATIONS", items: [["Production","⚙","/production"],["Purchases & Suppliers","⇄","/suppliers"]] },
   { title: "FINANCE", items: [["Invoices & Payments","▧","/invoices"],["Expenses & Accounts","₹","/expenses"]] },
