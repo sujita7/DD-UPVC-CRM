@@ -84,16 +84,14 @@ router.put("/api/customers/:id", requireAuth, async (req, res, next) => {
   }
 });
 
-// DELETE /api/customers/:id (soft delete)
+// DELETE /api/customers/:id
 router.delete("/api/customers/:id", requireAuth, async (req, res, next) => {
   try {
-    const customer = await Customer.findByIdAndUpdate(
-      req.params.id,
-      { $set: { status: "inactive" } },
-      { new: true }
-    ).lean();
+    const customer = await Customer.findById(req.params.id);
     if (!customer) return res.status(404).json({ error: "NOT_FOUND", message: "Customer not found." });
-    return res.json({ ok: true, message: "Customer deactivated.", customer });
+
+    await Customer.findByIdAndDelete(req.params.id);
+    return res.json({ ok: true, message: "Customer deleted successfully.", customer });
   } catch (error) {
     return next(error);
   }

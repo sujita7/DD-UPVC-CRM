@@ -123,14 +123,16 @@ export default function Customers() {
     }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm("Are you sure you want to delete this customer?")) return;
+  const handleDelete = async (customer) => {
+    const custId = customer?._id || customer?.id || customer;
+    if (!custId) return;
+    if (!window.confirm(`Are you sure you want to delete customer "${customer?.companyName || customer?.name || "this account"}"?`)) return;
     try {
-      await customerAPI.delete(id);
+      await customerAPI.delete(custId);
       message.success("Customer deleted.");
       fetchCustomers();
     } catch (err) {
-      message.error("Failed to delete customer.");
+      message.error(err.response?.data?.message || "Failed to delete customer.");
     }
   };
 
@@ -160,9 +162,6 @@ export default function Customers() {
           <p>Manage leads, customer profiles, site visits, invoices and receivables ledger.</p>
         </div>
         <div className="actions">
-          <button className="btn" onClick={() => message.info("Export prepared in connected application.")}>
-            ⇩ Export
-          </button>
           <button className="btn primary" onClick={() => handleOpenModal()}>
             ＋ Add customer
           </button>
@@ -283,7 +282,7 @@ export default function Customers() {
                         <button
                           className="btn"
                           style={{ padding: "6px 9px", color: "var(--red)" }}
-                          onClick={() => handleDelete(r._id)}
+                          onClick={() => handleDelete(r)}
                         >
                           ✕
                         </button>
