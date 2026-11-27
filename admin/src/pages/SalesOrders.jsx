@@ -572,8 +572,11 @@ export default function SalesOrders() {
     return (o.status || "").toLowerCase() === sFilter;
   });
 
-  const totalPipeline = orders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0);
-  const activeProductionCount = orders.filter((o) => o.status === "in-production" || o.status === "confirmed").length;
+  const nonCancelledOrders = orders.filter((o) => (o.status || "").toLowerCase() !== "cancelled");
+  const totalPipeline = nonCancelledOrders.reduce((acc, o) => acc + (Number(o.totalAmount) || 0), 0);
+  const confirmedCount = orders.filter((o) => (o.status || "").toLowerCase() === "confirmed").length;
+  const activeProductionCount = orders.filter((o) => (o.status || "").toLowerCase() === "in-production").length;
+  const deliveredCount = orders.filter((o) => (o.status || "").toLowerCase() === "delivered").length;
 
   // Extract unique categories for dropdown filter
   const distinctCategories = Array.from(new Set(products.map((p) => p.category).filter(Boolean)));
@@ -1145,7 +1148,7 @@ export default function SalesOrders() {
             <span className="staticon">▧</span>
           </div>
           <strong>₹{totalPipeline.toLocaleString("en-IN")}</strong>
-          <span className="trend">{orders.length} confirmed orders</span>
+          <span className="trend">{confirmedCount} confirmed · {nonCancelledOrders.length} active orders</span>
         </div>
         <div className="card stat">
           <div className="statrow">
@@ -1160,7 +1163,7 @@ export default function SalesOrders() {
             <span>Delivered / Completed</span>
             <span className="staticon">✓</span>
           </div>
-          <strong style={{ color: "var(--green)" }}>{orders.filter((o) => o.status === "delivered").length}</strong>
+          <strong style={{ color: "var(--green)" }}>{deliveredCount}</strong>
           <span className="trend">Successfully handed over</span>
         </div>
         <div className="card stat">
@@ -1169,7 +1172,7 @@ export default function SalesOrders() {
             <span className="staticon">🪟</span>
           </div>
           <strong style={{ color: "var(--blue)" }}>{products.length}</strong>
-          <span className="trend">Across 12 Prominance series</span>
+          <span className="trend">Across {distinctCategories.length} Prominance series</span>
         </div>
       </div>
 

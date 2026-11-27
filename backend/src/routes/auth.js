@@ -21,20 +21,24 @@ function getRefreshCookie(req) {
   return req.cookies?.[`crm_refresh`] || "";
 }
 
-function setRefreshCookie(res, token, remember) {
+function isHttpsRequest(req) {
+  return Boolean(req?.secure || req?.headers?.["x-forwarded-proto"] === "https");
+}
+
+function setRefreshCookie(res, token, remember, req) {
   res.cookie("crm_refresh", token, {
     httpOnly: true,
-    secure: env.isProduction,
+    secure: isHttpsRequest(req),
     sameSite: "lax",
     path: "/api/auth",
     ...(remember ? { maxAge: 30 * 24 * 60 * 60 * 1000 } : { maxAge: 7 * 24 * 60 * 60 * 1000 }),
   });
 }
 
-function clearRefreshCookie(res) {
+function clearRefreshCookie(res, req) {
   res.clearCookie("crm_refresh", {
     httpOnly: true,
-    secure: env.isProduction,
+    secure: isHttpsRequest(req),
     sameSite: "lax",
     path: "/api/auth",
   });
@@ -67,7 +71,7 @@ router.post("/api/auth/login", authRateLimit, async (req, res, next) => {
       userAgent: req.get("user-agent") || "",
     });
 
-    setRefreshCookie(res, result.refreshToken, result.session.remember);
+    setRefreshCookie(res, result.refreshToken, result.session.remember, req);
 
     // Don't send refreshToken in response body
     const { refreshToken, ...safeResult } = result;
@@ -91,12 +95,12 @@ router.post("/api/auth/refresh", async (req, res, next) => {
       userAgent: req.get("user-agent") || "",
     });
 
-    setRefreshCookie(res, result.refreshToken, result.session.remember);
+    setRefreshCookie(res, result.refreshToken, result.session.remember, req);
 
     const { refreshToken, ...safeResult } = result;
     return res.json({ ok: true, ...safeResult });
   } catch (error) {
-    clearRefreshCookie(res);
+    clearRefreshCookie(res, req);
     return next(error);
   }
 });
@@ -113,10 +117,10 @@ router.post("/api/auth/logout", async (req, res, next) => {
       await logout({ adminId: req.admin._id, refreshToken: token });
     }
 
-    clearRefreshCookie(res);
+    clearRefreshCookie(res, req);
     return res.json({ ok: true, message: "Logged out successfully." });
   } catch (error) {
-    clearRefreshCookie(res);
+    clearRefreshCookie(res, req);
     return next(error);
   }
 });
@@ -128,7 +132,7 @@ router.post("/api/auth/logout", async (req, res, next) => {
 router.post("/api/auth/logout-all", requireAuth, async (req, res, next) => {
   try {
     await logoutAll({ adminId: req.admin._id });
-    clearRefreshCookie(res);
+    clearRefreshCookie(res, req);
     return res.json({ ok: true, message: "Logged out from all devices." });
   } catch (error) {
     return next(error);
@@ -147,7 +151,7 @@ router.post("/api/auth/change-password", requireAuth, async (req, res, next) => 
       currentPassword,
       newPassword,
     });
-    clearRefreshCookie(res);
+    clearRefreshCookie(res, req);
     return res.json({ ok: true, ...result });
   } catch (error) {
     return next(error);

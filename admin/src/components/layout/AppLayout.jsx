@@ -80,11 +80,7 @@ export default function AppLayout() {
             onClick={() => setSidebarOpen(v => !v)}
             aria-label="Open menu"
           >☰</button>
-          <div className="search">
-            <span>⌕</span>
-            <input placeholder="Search customers, orders, invoices…" aria-label="Search" />
-          </div>
-          <div className="topright">
+          <div className="topright" style={{ marginLeft: "auto" }}>
             <div style={{ position: "relative" }}>
               <div
                 className="profile"
