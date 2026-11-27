@@ -46,12 +46,17 @@ export default function Employees() {
     try {
       const res = await employeeAPI.list({ limit: 100 });
       const list = res.data?.employees || res.data?.data?.employees || [];
-      const normalized = list.map((emp) => ({
-        ...emp,
-        name: `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.name,
-        baseSalary: emp.salary?.basic || emp.salary?.grossSalary || emp.baseSalary || 0,
-        aadharNumber: emp.documents?.aadharNumber || emp.aadharNumber || "",
-      }));
+      const normalized = list.map((emp) => {
+        const rawLast = (emp.lastName || "").trim();
+        const displayLast = rawLast === "-" ? "" : rawLast;
+        const fullName = `${emp.firstName || ""} ${displayLast}`.trim() || emp.name || "";
+        return {
+          ...emp,
+          name: fullName,
+          baseSalary: emp.salary?.basic || emp.salary?.grossSalary || emp.baseSalary || 0,
+          aadharNumber: emp.documents?.aadharNumber || emp.aadharNumber || "",
+        };
+      });
       setEmployees(normalized);
     } catch (e) {
       console.error("Failed to load employees", e);
@@ -105,9 +110,13 @@ export default function Employees() {
   const openEdit = (emp) => {
     setEditingEmp(emp);
     setErrorMessage("");
+    const rawLast = (emp.lastName || "").trim();
+    const displayLast = rawLast === "-" ? "" : rawLast;
+    const cleanName = emp.name || `${emp.firstName || ""} ${displayLast}`.trim();
+
     setForm({
       employeeId: emp.employeeId || "",
-      name: emp.name || `${emp.firstName || ""} ${emp.lastName || ""}`.trim(),
+      name: cleanName,
       phone: emp.phone || "",
       email: emp.email || "",
       aadharNumber: emp.documents?.aadharNumber || emp.aadharNumber || "",
@@ -142,8 +151,18 @@ export default function Employees() {
       setErrorMessage("Phone number is required.");
       return;
     }
+    const cleanPhone = form.phone.replace(/\D/g, "");
+    if (cleanPhone.length !== 10) {
+      setErrorMessage("Phone number must be exactly 10 digits.");
+      return;
+    }
     if (!form.aadharNumber.trim()) {
       setErrorMessage("Aadhar number is a mandatory field.");
+      return;
+    }
+    const cleanAadhar = form.aadharNumber.replace(/\D/g, "");
+    if (cleanAadhar.length !== 12) {
+      setErrorMessage("Aadhar number must be exactly 12 digits.");
       return;
     }
     if (!form.joiningDate) {
@@ -252,9 +271,6 @@ export default function Employees() {
           <p>Employee records, departments, documents, contracts and salary structures.</p>
         </div>
         <div className="actions">
-          <button className="btn" onClick={() => message.info("Export prepared in connected application.")}>
-            ⇩ Export
-          </button>
           <button className="btn primary" onClick={openCreate}>
             ＋ Add employee
           </button>
@@ -453,9 +469,11 @@ export default function Employees() {
                   <label>Phone number *</label>
                   <input
                     type="tel"
+                    maxLength={10}
                     value={form.phone}
                     onChange={(e) => {
-                      setForm({ ...form, phone: e.target.value });
+                      const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 10);
+                      setForm({ ...form, phone: digitsOnly });
                       setErrorMessage("");
                     }}
                     placeholder="10-digit mobile number"
@@ -466,9 +484,11 @@ export default function Employees() {
                   <label>Aadhar number * (Mandatory)</label>
                   <input
                     type="text"
+                    maxLength={12}
                     value={form.aadharNumber}
                     onChange={(e) => {
-                      setForm({ ...form, aadharNumber: e.target.value });
+                      const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 12);
+                      setForm({ ...form, aadharNumber: digitsOnly });
                       setErrorMessage("");
                     }}
                     placeholder="12-digit Aadhar number"
@@ -524,6 +544,7 @@ export default function Employees() {
                     min="0"
                     value={form.baseSalary}
                     onChange={(e) => setForm({ ...form, baseSalary: e.target.value })}
+                    onWheel={(e) => e.target.blur()}
                     placeholder="e.g. 28000"
                   />
                 </div>
@@ -535,6 +556,7 @@ export default function Employees() {
                     min="0"
                     value={form.paidLeaves}
                     onChange={(e) => setForm({ ...form, paidLeaves: e.target.value })}
+                    onWheel={(e) => e.target.blur()}
                     placeholder="12"
                   />
                 </div>

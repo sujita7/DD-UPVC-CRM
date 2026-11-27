@@ -1,8 +1,28 @@
 import { Router } from "express";
 import { requireAuth, requireAdminOrHigher } from "../middleware/auth.js";
 import { Payroll, Employee, Attendance, Holiday, AdvancePayment } from "../models/index.js";
+import { sendSalaryNotificationEmail } from "../services/emailService.js";
 
 const router = Router();
+
+// Helper: Deduplicate attendance records by date — keep latest per date
+function deduplicateAttendance(records) {
+  const byDate = new Map();
+  for (const r of records) {
+    const dateStr = typeof r.date === "string"
+      ? r.date.slice(0, 10)
+      : new Date(r.date).toLocaleDateString("en-CA"); // YYYY-MM-DD
+    const existing = byDate.get(dateStr);
+    if (!existing) {
+      byDate.set(dateStr, r);
+    } else {
+      const rTime = new Date(r.updatedAt || r.createdAt || 0).getTime();
+      const eTime = new Date(existing.updatedAt || existing.createdAt || 0).getTime();
+      if (rTime > eTime) byDate.set(dateStr, r);
+    }
+  }
+  return Array.from(byDate.values());
+}
 
 // GET /api/payroll - List payroll records
 router.get("/api/payroll", requireAuth, async (req, res, next) => {
@@ -82,7 +102,7 @@ router.post("/api/payroll", requireAuth, async (req, res, next) => {
     const daysInMonth = new Date(payPeriod.year, payPeriod.month, 0).getDate();
 
     // Auto-fetch attendance summary, holidays & advance payments if not provided
-    const [attendanceRecords, holidaysList, advanceRecords] = await Promise.all([
+    const [rawAttendanceRecords, holidaysList, advanceRecords] = await Promise.all([
       Attendance.find({
         employee: empId,
         date: { $gte: startDate, $lte: endDate },
@@ -98,6 +118,9 @@ router.post("/api/payroll", requireAuth, async (req, res, next) => {
         ],
       }).lean(),
     ]);
+
+    // Deduplicate attendance by date
+    const attendanceRecords = deduplicateAttendance(rawAttendanceRecords);
 
     const advanceDeduction = advanceRecords.reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
 
@@ -148,7 +171,7 @@ router.post("/api/payroll", requireAuth, async (req, res, next) => {
       };
     }
 
-    const baseSalary = Number(emp.salary?.basic || emp.salary?.grossSalary || emp.baseSalary || 0);
+    const baseSalary = Number(emp.baseSalary || emp.salary?.basic || emp.salary?.grossSalary || 0);
     const oneDaySalary = workingDaysInMonth > 0 ? (baseSalary / workingDaysInMonth) : 0;
     const oneHourSalary = oneDaySalary > 0 ? (oneDaySalary / 8) : 0;
 
@@ -276,7 +299,7 @@ router.post("/api/payroll/:id/approve", requireAuth, requireAdminOrHigher, async
 // POST /api/payroll/:id/mark-paid - Mark payroll as paid
 router.post("/api/payroll/:id/mark-paid", requireAuth, requireAdminOrHigher, async (req, res, next) => {
   try {
-    const { paymentDate, paymentMethod, paymentReference } = req.body || {};
+    const { paymentDate, paymentMethod, paymentReference, netSalary } = req.body || {};
     const payroll = await Payroll.findById(req.params.id);
     if (!payroll) return res.status(404).json({ error: "NOT_FOUND", message: "Payroll record not found." });
 
@@ -284,6 +307,9 @@ router.post("/api/payroll/:id/mark-paid", requireAuth, requireAdminOrHigher, asy
     payroll.paymentDate = paymentDate ? new Date(paymentDate) : new Date();
     if (paymentMethod) payroll.paymentMethod = paymentMethod;
     if (paymentReference) payroll.paymentReference = paymentReference;
+    if (netSalary !== undefined && netSalary !== null) {
+      payroll.netSalary = Number(netSalary) || 0;
+    }
     await payroll.save();
 
     // Mark corresponding advance payments as deducted
@@ -314,6 +340,37 @@ router.post("/api/payroll/:id/mark-paid", requireAuth, requireAdminOrHigher, asy
   }
 });
 
+// POST /api/payroll/:id/mark-unpaid - Revert payroll payment status to pending (unpaid)
+router.post("/api/payroll/:id/mark-unpaid", requireAuth, requireAdminOrHigher, async (req, res, next) => {
+  try {
+    const payroll = await Payroll.findById(req.params.id);
+    if (!payroll) return res.status(404).json({ error: "NOT_FOUND", message: "Payroll record not found." });
+
+    payroll.paymentStatus = "pending";
+    payroll.paymentDate = null;
+    payroll.paymentReference = null;
+    await payroll.save();
+
+    // Revert corresponding advance payments back to pending
+    try {
+      const advs = await AdvancePayment.find({
+        payrollId: payroll._id || payroll.id,
+      }).lean();
+      for (const a of advs) {
+        await AdvancePayment.findByIdAndUpdate(a._id || a.id, {
+          $set: { status: "pending", payrollId: null }
+        });
+      }
+    } catch (e) {
+      console.warn("Could not revert advance payments:", e.message);
+    }
+
+    return res.json({ ok: true, message: "Payroll marked as unpaid.", payroll });
+  } catch (error) {
+    return next(error);
+  }
+});
+
 // POST /api/payroll/generate-bulk - Generate payroll for all active employees for a period
 router.post("/api/payroll/generate-bulk", requireAuth, async (req, res, next) => {
   try {
@@ -330,7 +387,7 @@ router.post("/api/payroll/generate-bulk", requireAuth, async (req, res, next) =>
         const startDate = new Date(year, month - 1, 1);
         const endDate = new Date(year, month, 0, 23, 59, 59, 999);
 
-        const [attendanceRecords, holidaysList, advanceRecords] = await Promise.all([
+        const [rawAttendanceRecords, holidaysList, advanceRecords] = await Promise.all([
           Attendance.find({
             employee: emp._id,
             date: { $gte: startDate, $lte: endDate },
@@ -346,6 +403,9 @@ router.post("/api/payroll/generate-bulk", requireAuth, async (req, res, next) =>
             ],
           }).lean(),
         ]);
+
+        // Deduplicate attendance by date
+        const attendanceRecords = deduplicateAttendance(rawAttendanceRecords);
 
         const advanceDeduction = advanceRecords.reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
 
@@ -397,7 +457,7 @@ router.post("/api/payroll/generate-bulk", requireAuth, async (req, res, next) =>
           overtimeHours: overtimeHoursCount,
         };
 
-        const baseSalary = Number(emp.salary?.basic || emp.salary?.grossSalary || emp.baseSalary || 0);
+        const baseSalary = Number(emp.baseSalary || emp.salary?.basic || emp.salary?.grossSalary || 0);
         const oneDaySalary = workingDaysInMonth > 0 ? (baseSalary / workingDaysInMonth) : 0;
         const oneHourSalary = oneDaySalary > 0 ? (oneDaySalary / 8) : 0;
 
@@ -411,6 +471,11 @@ router.post("/api/payroll/generate-bulk", requireAuth, async (req, res, next) =>
 
         // Overtime addition = overtime hours * 1-hour salary
         const overtimePay = Math.round(overtimeHoursCount * oneHourSalary);
+
+        // Payable days till today = present + paid leaves used
+        const paidAbsentDays = Math.min(totalAbsent, Math.max(0, profilePaidLeaves - paidLeaveCount));
+        const payableDays = presentCount + (halfDaysCount * 0.5) + paidLeaveCount + paidAbsentDays;
+        const earnedTillToday = Math.round(payableDays * oneDaySalary) + overtimePay;
 
         const grossSalary = Math.round(
           baseSalary +
@@ -431,12 +496,17 @@ router.post("/api/payroll/generate-bulk", requireAuth, async (req, res, next) =>
           advanceDeduction
         );
 
-        const netSalary = Math.max(0, grossSalary - totalDeductions);
+        const netSalary = Math.max(0, earnedTillToday - advanceDeduction);
+
+        const safeEmpCode = emp.employeeId || String(emp._id).slice(-8);
+        const safeEmpName = `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.name || "Employee";
+        const generatedPayrollId = `PAY-${year}${String(month).padStart(2, "0")}-${safeEmpCode}`;
 
         const payrollData = {
+          payrollId: generatedPayrollId,
           employee: emp._id,
-          employeeId: emp.employeeId,
-          employeeName: `${emp.firstName} ${emp.lastName}`,
+          employeeId: safeEmpCode,
+          employeeName: safeEmpName,
           month: Number(month),
           year: Number(year),
           payPeriod: { month: Number(month), year: Number(year), startDate, endDate },
@@ -491,6 +561,72 @@ router.post("/api/payroll/generate-bulk", requireAuth, async (req, res, next) =>
     }
 
     return res.json({ ok: true, results, message: `Payroll calculated: ${results.created} draft(s) created, ${results.updated} updated.` });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/payroll/send-notifications - Send salary notification email to selected employees
+router.post("/api/payroll/send-notifications", requireAuth, async (req, res, next) => {
+  try {
+    const { recipients = [], subject = "Salary payment confirmation", message = "", monthName = "" } = req.body || {};
+
+    if (!Array.isArray(recipients) || recipients.length === 0) {
+      return res.status(400).json({ error: "VALIDATION_ERROR", message: "Please select at least one employee." });
+    }
+    if (!String(message || "").trim()) {
+      return res.status(400).json({ error: "VALIDATION_ERROR", message: "Notification message cannot be empty." });
+    }
+
+    const results = { sent: 0, skippedNoEmail: 0, failed: 0, smtpNotConfigured: false, details: [] };
+
+    for (const r of recipients) {
+      const emp = r.employeeId ? await Employee.findById(r.employeeId).lean() : null;
+      const empEmail = (emp?.email || r.email || "").trim();
+      const empName = (emp ? `${emp.firstName || ""} ${emp.lastName || ""}`.trim() : "") || r.employeeName || "Employee";
+      const salaryAmount = `₹${Number(r.salaryAmount || 0).toLocaleString("en-IN")}`;
+
+      if (!empEmail || !empEmail.includes("@")) {
+        results.skippedNoEmail++;
+        results.details.push({ employeeName: empName, status: "skipped", reason: "No email address" });
+        continue;
+      }
+
+      const replacePlaceholders = (tpl) =>
+        String(tpl || "")
+          .replace(/\{\{\s*employee_name\s*\}\}/gi, empName)
+          .replace(/\{\{\s*salary_amount\s*\}\}/gi, salaryAmount)
+          .replace(/\{\{\s*salary_month\s*\}\}/gi, monthName || "");
+
+      const finalSubject = replacePlaceholders(subject);
+      const finalMessage = replacePlaceholders(message);
+
+      const sendRes = await sendSalaryNotificationEmail({
+        emailTo: empEmail,
+        subject: finalSubject,
+        messageText: finalMessage,
+        employeeName: empName,
+      });
+
+      if (sendRes.sent) {
+        results.sent++;
+        results.details.push({ employeeName: empName, email: empEmail, status: "sent" });
+      } else {
+        if (sendRes.reason === "SMTP_NOT_CONFIGURED") {
+          results.smtpNotConfigured = true;
+        }
+        results.failed++;
+        results.details.push({ employeeName: empName, email: empEmail, status: "failed", reason: sendRes.reason || sendRes.error });
+      }
+    }
+
+    return res.json({
+      ok: true,
+      results,
+      message: results.smtpNotConfigured
+        ? "SMTP credentials are not configured in backend .env (SMTP_USER / SMTP_PASS)."
+        : `Sent ${results.sent} email(s)${results.skippedNoEmail > 0 ? `, ${results.skippedNoEmail} skipped (no email)` : ""}${results.failed > 0 ? `, ${results.failed} failed` : ""}.`,
+    });
   } catch (error) {
     return next(error);
   }

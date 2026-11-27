@@ -90,6 +90,11 @@ export default function Customers() {
       message.error("Company / Customer name is required.");
       return;
     }
+    const trimmedPhone = form.phone.trim();
+    if (trimmedPhone && !/^\d{10}$/.test(trimmedPhone)) {
+      message.error("Phone number must be exactly 10 digits.");
+      return;
+    }
     try {
       const payload = {
         companyName: form.companyName.trim(),
@@ -350,9 +355,14 @@ export default function Customers() {
                 <div className="field">
                   <label>Phone Number</label>
                   <input
+                    type="tel"
+                    maxLength={10}
                     value={form.phone}
-                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                    placeholder="+91 XXXXX XXXXX"
+                    onChange={(e) => {
+                      const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 10);
+                      setForm({ ...form, phone: digitsOnly });
+                    }}
+                    placeholder="10-digit mobile number"
                   />
                 </div>
                 <div className="field">

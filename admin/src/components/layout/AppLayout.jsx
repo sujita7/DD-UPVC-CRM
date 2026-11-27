@@ -63,8 +63,11 @@ export default function AppLayout() {
         </nav>
         <div className="sidefoot">
           <b>DD UPVC Workspace</b>
-          Business operations, connected.
-          <div style={{ marginTop: 10, color: "#7f96b1" }}>● All systems operational</div>
+          {/* Business operations, connected. */}
+          {/* <div style={{ marginTop: 10, color: "#7f96b1" }}>● All systems operational</div> */}
+          <div style={{ marginTop: 6, fontSize: 11, color: "#94a3b8", fontWeight: 500 }}>
+            Design and developed by ARCIOX
+          </div>
         </div>
       </aside>
 

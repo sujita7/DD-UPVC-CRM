@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Invoice, Customer, Payment } from "../models/index.js";
+import { sendInvoiceEmail } from "../services/emailService.js";
 
 const router = Router();
 
@@ -242,22 +243,46 @@ router.post("/api/invoices/:id/record-payment", requireAuth, async (req, res, ne
   }
 });
 
-// POST /api/invoices/:id/send - Mark invoice as sent
+// POST /api/invoices/:id/send - Mark invoice as sent and dispatch email
 router.post("/api/invoices/:id/send", requireAuth, async (req, res, next) => {
   try {
     const { emailTo } = req.body || {};
-    const invoice = await Invoice.findByIdAndUpdate(
+    const invoice = await Invoice.findById(req.params.id)
+      .populate("customer", "name companyName email phone gstNumber billingAddress")
+      .lean();
+    if (!invoice) return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
+
+    const recipient = emailTo || invoice.customerSnapshot?.email || invoice.customer?.email;
+    if (!recipient) {
+      return res.status(400).json({ error: "VALIDATION_ERROR", message: "Customer email address is required to send document." });
+    }
+
+    const emailResult = await sendInvoiceEmail({
+      emailTo: recipient,
+      invoice,
+      customer: invoice.customerSnapshot || invoice.customer,
+    });
+
+    const updated = await Invoice.findByIdAndUpdate(
       req.params.id,
       {
         $set: {
           status: "sent",
-          ...(emailTo && { emailSentTo: emailTo, emailSentAt: new Date() }),
+          emailSentTo: recipient,
+          emailSentAt: new Date(),
         },
       },
       { new: true }
     );
-    if (!invoice) return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
-    return res.json({ ok: true, message: "Invoice marked as sent.", invoice });
+
+    return res.json({
+      ok: true,
+      message: emailResult.sent
+        ? `Invoice sent successfully to ${recipient}`
+        : `Invoice marked as sent to ${recipient} (Email notification: ${emailResult.error || emailResult.reason || "SMTP check required"}).`,
+      emailResult,
+      invoice: updated,
+    });
   } catch (error) {
     return next(error);
   }

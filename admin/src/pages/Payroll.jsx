@@ -34,6 +34,9 @@ function PayrollContent() {
   const [notificationMsg, setNotificationMsg] = useState(
     "Hello {{employee_name}}, your salary of {{salary_amount}} for {{salary_month}} has been marked as paid. Please contact accounts if you have any questions."
   );
+  const [selectedNotifyIds, setSelectedNotifyIds] = useState([]);
+  const [empDropdownOpen, setEmpDropdownOpen] = useState(false);
+  const [sendingNotifications, setSendingNotifications] = useState(false);
 
   const fetchEmployeesAndAttendance = async () => {
     setLoading(true);
@@ -103,33 +106,60 @@ function PayrollContent() {
             p.employeeId === emp.employeeId
         );
 
-        const empAtt = allAttRecords.filter((a) => {
+        // Get all attendance records for this employee
+        const rawEmpAtt = allAttRecords.filter((a) => {
           const aEmpId = a.employee?._id || a.employee;
-          return aEmpId === emp._id || a.employeeId === emp.employeeId;
+          return aEmpId === emp._id || aEmpId === (emp.id || emp._id) || a.employeeId === emp.employeeId;
         });
 
-        const presentDays = empAtt.filter((a) => ["present", "late"].includes(a.status)).length;
-        const rawAbsent = empAtt.filter((a) => ["absent", "unpaid-leave"].includes(a.status)).length;
+        // Deduplicate by date — keep the latest record per date
+        const attByDate = new Map();
+        rawEmpAtt.forEach((a) => {
+          const dateKey = typeof a.date === "string"
+            ? a.date.slice(0, 10)
+            : dayjs(a.date).format("YYYY-MM-DD");
+          const existing = attByDate.get(dateKey);
+          if (!existing) {
+            attByDate.set(dateKey, a);
+          } else {
+            // Keep whichever was created/updated later
+            const aTime = new Date(a.updatedAt || a.createdAt || 0).getTime();
+            const eTime = new Date(existing.updatedAt || existing.createdAt || 0).getTime();
+            if (aTime > eTime) attByDate.set(dateKey, a);
+          }
+        });
+        const empAtt = Array.from(attByDate.values());
+
+        // Count present days: full present/late = 1, half-day = 0.5
+        const fullPresentDays = empAtt.filter((a) => ["present", "late"].includes(a.status)).length;
         const halfDays = empAtt.filter((a) => a.status === "half-day").length;
+        const presentDays = fullPresentDays + (halfDays * 0.5);
+
+        // Count absent days: absent/unpaid-leave = 1, half-day = 0.5 absent
+        const rawAbsent = empAtt.filter((a) => ["absent", "unpaid-leave"].includes(a.status)).length;
         const totalAbsentDays = rawAbsent + (halfDays * 0.5);
 
+        // Paid leaves taken (from attendance records marked as paid-leave/on-leave/leave)
         const attPaidLeaves = empAtt.filter((a) =>
           ["paid-leave", "on-leave", "leave"].includes(a.status)
         ).length;
+        // Paid leaves allowed from employee profile
         const profilePaidLeaves = Number(
           emp.paidLeaves !== undefined && emp.paidLeaves !== null ? emp.paidLeaves : 0
         );
         const effectivePaidLeaves = Math.max(profilePaidLeaves, attPaidLeaves);
 
+        // Overtime hours
         let overtimeHours = 0;
         empAtt.forEach((a) => {
           if (a.overtimeHours) overtimeHours += Number(a.overtimeHours);
         });
 
+        // Monthly salary — use baseSalary (the "Monthly base salary" field from employee form)
         const monthlySalary = Number(
+          emp.baseSalary ||
           emp.salary?.basic ||
           emp.salary?.grossSalary ||
-          emp.baseSalary ||
           emp.salary?.netSalary ||
           0
         );
@@ -143,39 +173,112 @@ function PayrollContent() {
         const excessAbsentDays = Math.max(0, totalAbsentDays - effectivePaidLeaves);
         const absentDeduction = Math.round(excessAbsentDays * oneDaySalary);
 
-        // Overtime: overtime hours * 1-hour salary
+        // Overtime: overtime hours * 1-hour salary (per hour rate)
         const overtimeAddition = Math.round(overtimeHours * oneHourSalary);
 
-        // Advance payment deduction for this employee
+        // Advance payment deduction for this employee (only pending / not yet deducted)
         const empAdvances = allAdvances.filter((a) => {
           const aEmpId = a.employee?._id || a.employee?.id || a.employee;
           return aEmpId === emp._id || a.employeeId === emp.employeeId;
         });
-        const advanceDeduction = empAdvances.reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
+        const pendingAdvances = empAdvances.filter((a) => a.status !== "deducted");
+        const advanceDeduction = pendingAdvances.reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
 
-        // Final Estimated Salary = Base Salary - Absent Deduction + Overtime Addition - Advance Deduction
-        let estimatedSalary = Math.max(0, Math.round(monthlySalary - absentDeduction + overtimeAddition - advanceDeduction));
+        // Estimated salary payable till today:
+        // If already marked paid on paymentDate, check if there is new attendance AFTER paymentDate.
+        // If yes, calculate only from attendance after paymentDate (restarts from day 1 after payment).
+        let isPaid = existingP?.paymentStatus === "paid";
+        let estimatedSalary = 0;
+        let breakdownNote = "";
 
-        // If existing payroll was already paid, preserve its recorded netPay if present
-        if (existingP?.paymentStatus === "paid" && (existingP.netPay || existingP.netSalary)) {
-          estimatedSalary = existingP.netPay || existingP.netSalary;
-        }
+        const getAttDateStr = (a) =>
+          typeof a.date === "string" ? a.date.slice(0, 10) : dayjs(a.date).format("YYYY-MM-DD");
 
-        // Breakdown description
-        const breakdownParts = [];
-        if (absentDeduction > 0) {
-          breakdownParts.push(`−₹${absentDeduction.toLocaleString("en-IN")} (${excessAbsentDays}d absent)`);
+        if (isPaid && existingP?.paymentDate) {
+          const paidDateStr = dayjs(existingP.paymentDate).format("YYYY-MM-DD");
+          const prePaidAtt = empAtt.filter((a) => getAttDateStr(a) <= paidDateStr);
+          const postPaidAtt = empAtt.filter((a) => getAttDateStr(a) > paidDateStr);
+
+          if (postPaidAtt.length > 0) {
+            // New attendance exists after last payment — start counting from the next day
+            const postFullPresent = postPaidAtt.filter((a) => ["present", "late"].includes(a.status)).length;
+            const postHalfDays = postPaidAtt.filter((a) => a.status === "half-day").length;
+            const postPresentDays = postFullPresent + postHalfDays * 0.5;
+            const postRawAbsent = postPaidAtt.filter((a) => ["absent", "unpaid-leave"].includes(a.status)).length;
+            const postAbsentDays = postRawAbsent + postHalfDays * 0.5;
+            const postAttPaidLeaves = postPaidAtt.filter((a) =>
+              ["paid-leave", "on-leave", "leave"].includes(a.status)
+            ).length;
+
+            // Remaining paid leaves after pre-payment usage
+            const preAttPaidLeaves = prePaidAtt.filter((a) =>
+              ["paid-leave", "on-leave", "leave"].includes(a.status)
+            ).length;
+            const preAbsent =
+              prePaidAtt.filter((a) => ["absent", "unpaid-leave"].includes(a.status)).length +
+              prePaidAtt.filter((a) => a.status === "half-day").length * 0.5;
+            const paidLeavesUsedBefore = Math.min(profilePaidLeaves, preAttPaidLeaves + preAbsent);
+            const remainingPaidLeaves = Math.max(0, profilePaidLeaves - paidLeavesUsedBefore);
+
+            const postPaidAbsentDays = Math.min(
+              postAbsentDays,
+              Math.max(0, remainingPaidLeaves - postAttPaidLeaves)
+            );
+            const postPayableDays = postPresentDays + postAttPaidLeaves + postPaidAbsentDays;
+            const postExcessAbsent = Math.max(0, postAbsentDays - Math.max(remainingPaidLeaves, postAttPaidLeaves));
+            const postAbsentDeduction = Math.round(postExcessAbsent * oneDaySalary);
+            const postOvertimeHours = postPaidAtt.reduce((sum, a) => sum + (Number(a.overtimeHours) || 0), 0);
+            const postOvertimeAddition = Math.round(postOvertimeHours * oneHourSalary);
+
+            estimatedSalary = Math.max(
+              0,
+              Math.round(postPayableDays * oneDaySalary) + postOvertimeAddition - advanceDeduction
+            );
+            isPaid = false; // New unpaid earnings since last payment
+
+            const parts = [
+              `Since ${dayjs(existingP.paymentDate).format("DD MMM")}: ${postPayableDays}d × ₹${Math.round(oneDaySalary).toLocaleString("en-IN")}/day`,
+            ];
+            if (postExcessAbsent > 0) {
+              parts.push(`${postExcessAbsent}d unpaid absent (−₹${postAbsentDeduction.toLocaleString("en-IN")})`);
+            }
+            if (postOvertimeAddition > 0) {
+              parts.push(`+₹${postOvertimeAddition.toLocaleString("en-IN")} (${postOvertimeHours}h OT × ₹${Math.round(oneHourSalary)}/hr)`);
+            }
+            if (advanceDeduction > 0) {
+              parts.push(`−₹${advanceDeduction.toLocaleString("en-IN")} (advance)`);
+            }
+            breakdownNote = parts.join(" · ");
+          } else {
+            // Marked paid and no attendance after paymentDate yet
+            estimatedSalary = Number(existingP.netPay || existingP.netSalary || 0);
+            if (!estimatedSalary) {
+              const paidAbsentDays = Math.min(totalAbsentDays, Math.max(0, profilePaidLeaves - attPaidLeaves));
+              const payableDays = presentDays + attPaidLeaves + paidAbsentDays;
+              estimatedSalary = Math.max(0, Math.round(payableDays * oneDaySalary) + overtimeAddition);
+            }
+            breakdownNote = `Paid ₹${estimatedSalary.toLocaleString("en-IN")} on ${dayjs(existingP.paymentDate).format("DD MMM")}`;
+          }
+        } else {
+          // Not paid yet — calculate total earned till today
+          const paidAbsentDays = Math.min(totalAbsentDays, Math.max(0, profilePaidLeaves - attPaidLeaves));
+          const payableDays = presentDays + attPaidLeaves + paidAbsentDays;
+          const earnedTillToday = Math.round(payableDays * oneDaySalary) + overtimeAddition;
+          estimatedSalary = Math.max(0, earnedTillToday - advanceDeduction);
+
+          const breakdownParts = [];
+          breakdownParts.push(`${payableDays}d × ₹${Math.round(oneDaySalary).toLocaleString("en-IN")}/day`);
+          if (excessAbsentDays > 0) {
+            breakdownParts.push(`${excessAbsentDays}d unpaid absent (−₹${absentDeduction.toLocaleString("en-IN")})`);
+          }
+          if (overtimeAddition > 0) {
+            breakdownParts.push(`+₹${overtimeAddition.toLocaleString("en-IN")} (${overtimeHours}h OT × ₹${Math.round(oneHourSalary)}/hr)`);
+          }
+          if (advanceDeduction > 0) {
+            breakdownParts.push(`−₹${advanceDeduction.toLocaleString("en-IN")} (advance)`);
+          }
+          breakdownNote = breakdownParts.join(" · ");
         }
-        if (overtimeAddition > 0) {
-          breakdownParts.push(`+₹${overtimeAddition.toLocaleString("en-IN")} (${overtimeHours}h OT)`);
-        }
-        if (advanceDeduction > 0) {
-          breakdownParts.push(`−₹${advanceDeduction.toLocaleString("en-IN")} (advance salary paid)`);
-        }
-        if (breakdownParts.length === 0) {
-          breakdownParts.push(`Full pay · ₹${Math.round(oneDaySalary)}/day (${workingDaysInMonth} work days)`);
-        }
-        const breakdownNote = breakdownParts.join(" · ");
 
         return {
           id: existingP?._id || emp._id,
@@ -183,9 +286,10 @@ function PayrollContent() {
           employeeId: emp._id,
           employeeCode: emp.employeeId || "EMP-001",
           employeeName: `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.name,
-          email: emp.email || "accounts@example.com",
+          email: emp.email || "",
           monthlySalary,
           presentDays,
+          halfDays,
           effectivePaidLeaves,
           weekOffs: sundaysCount,
           holidayCount,
@@ -200,8 +304,8 @@ function PayrollContent() {
           empAdvances,
           estimatedSalary,
           breakdownNote,
-          status: existingP?.paymentStatus || "pending",
-          isPaid: existingP?.paymentStatus === "paid",
+          status: isPaid ? "paid" : (existingP?.paymentStatus || "pending"),
+          isPaid,
         };
       });
 
@@ -225,7 +329,17 @@ function PayrollContent() {
         month: selectedMonth,
         year: selectedYear,
       });
-      message.success(res.data?.message || `Payroll draft calculated for ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}.`);
+      const results = res.data?.results;
+      if (results?.errors?.length > 0) {
+        message.error(
+          `Payroll errors: ${results.errors.map((e) => `${e.employee}: ${e.error}`).join(", ")}`
+        );
+      } else {
+        message.success(
+          res.data?.message ||
+            `Payroll calculated for ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}.`
+        );
+      }
       await fetchEmployeesAndAttendance();
     } catch (err) {
       message.error(err.response?.data?.message || "Failed to calculate payroll.");
@@ -237,17 +351,27 @@ function PayrollContent() {
   // Mark single salary paid
   const markSalaryPaid = async (name, email, amount, row) => {
     try {
-      if (row.payrollId) {
-        await payrollAPI.markAsPaid(row.payrollId, {
+      let targetPayrollId = row.payrollId;
+      if (!targetPayrollId) {
+        const createRes = await payrollAPI.create({
+          employee: row.employeeId,
+          payPeriod: { month: selectedMonth, year: selectedYear },
+        });
+        targetPayrollId = createRes.data?.payroll?._id || createRes.data?.payroll?.id;
+      }
+
+      if (targetPayrollId) {
+        await payrollAPI.markAsPaid(targetPayrollId, {
           paymentMode: "bank_transfer",
           paymentReference: `REF-${Date.now().toString().slice(-6)}`,
+          netSalary: amount,
         });
       }
 
       setPayrolls((prev) =>
         prev.map((p) =>
           p.id === row.id
-            ? { ...p, isPaid: true, status: "paid" }
+            ? { ...p, payrollId: targetPayrollId || p.payrollId, isPaid: true, status: "paid" }
             : p
         )
       );
@@ -262,6 +386,89 @@ function PayrollContent() {
     } catch (err) {
       message.error(err.response?.data?.message || "Failed to update payment status.");
     }
+  };
+
+  // Mark single salary unpaid (undo mistaken paid mark)
+  const markSalaryUnpaid = async (row) => {
+    try {
+      if (row.payrollId) {
+        await payrollAPI.markUnpaid(row.payrollId);
+      }
+
+      setPayrolls((prev) =>
+        prev.map((p) =>
+          p.id === row.id
+            ? { ...p, isPaid: false, status: "pending" }
+            : p
+        )
+      );
+
+      message.info(`${row.employeeName} marked as unpaid.`);
+    } catch (err) {
+      message.error(err.response?.data?.message || "Failed to mark salary as unpaid.");
+    }
+  };
+
+  // Send notification emails to selected employees
+  const handleSendNotifications = async () => {
+    if (selectedNotifyIds.length === 0) {
+      message.warning("Please select at least one employee from the dropdown.");
+      return;
+    }
+    if (!notificationMsg.trim()) {
+      message.warning("Notification message cannot be empty.");
+      return;
+    }
+
+    const recipients = payrolls
+      .filter((p) => selectedNotifyIds.includes(p.employeeId))
+      .map((p) => ({
+        employeeId: p.employeeId,
+        employeeName: p.employeeName,
+        email: p.email,
+        salaryAmount: p.estimatedSalary,
+      }));
+
+    setSendingNotifications(true);
+    try {
+      const res = await payrollAPI.sendNotifications({
+        recipients,
+        subject: emailSubject,
+        message: notificationMsg,
+        monthName: `${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`,
+      });
+      const results = res.data?.results;
+      if (results?.smtpNotConfigured) {
+        message.warning(res.data?.message || "SMTP credentials not configured in backend .env.");
+      } else if (results?.sent > 0) {
+        message.success(res.data?.message || `Notification sent to ${results.sent} employee(s).`);
+        setEmpDropdownOpen(false);
+      } else {
+        message.warning(res.data?.message || "No emails were sent.");
+      }
+    } catch (err) {
+      message.error(err.response?.data?.message || "Failed to send notification emails.");
+    } finally {
+      setSendingNotifications(false);
+    }
+  };
+
+  const allEmployeeIds = payrolls.map((p) => p.employeeId);
+  const allSelectedForNotify =
+    allEmployeeIds.length > 0 && allEmployeeIds.every((id) => selectedNotifyIds.includes(id));
+
+  const toggleSelectAllNotify = () => {
+    if (allSelectedForNotify) {
+      setSelectedNotifyIds([]);
+    } else {
+      setSelectedNotifyIds(allEmployeeIds);
+    }
+  };
+
+  const toggleSingleNotify = (empId) => {
+    setSelectedNotifyIds((prev) =>
+      prev.includes(empId) ? prev.filter((id) => id !== empId) : [...prev, empId]
+    );
   };
 
   const totalFixedSalary = payrolls.reduce((acc, curr) => acc + Number(curr.monthlySalary || 0), 0);
@@ -313,9 +520,6 @@ function PayrollContent() {
               </option>
             ))}
           </select>
-          <button className="btn" onClick={() => message.info("Payroll export prepared.")}>
-            ⇩ Export
-          </button>
           <button className="btn primary" onClick={handleCalculatePayroll} disabled={calculating}>
             {calculating ? "Calculating..." : "＋ Run payroll"}
           </button>
@@ -344,11 +548,11 @@ function PayrollContent() {
         </div>
         <div className="card stat">
           <div className="statrow">
-            <span>Estimated payable</span>
+            <span>Estimated payable (till today)</span>
             <span className="staticon">▧</span>
           </div>
           <strong>₹{totalEstimated.toLocaleString("en-IN")}</strong>
-          <span className="trend">Net payout after advance &amp; absent</span>
+          <span className="trend">Salary day: 10th of every month</span>
         </div>
         <div className="card stat">
           <div className="statrow">
@@ -367,13 +571,10 @@ function PayrollContent() {
             <h2>Monthly payroll calculator — {MONTH_NAMES[selectedMonth - 1]} {selectedYear}</h2>
             <small className="muted">
               Working days = {monthSummary.daysInMonth} days in month − {monthSummary.sundaysCount} Sundays (week-offs) − {monthSummary.holidayCount} Holidays = {monthSummary.workingDays} working days. 
-              1-day salary = Base salary ÷ {monthSummary.workingDays}. Overtime rate = 1-day salary ÷ 8 hrs.
+              1-day salary = Base salary ÷ {monthSummary.workingDays}. Overtime rate = 1-day salary ÷ 8 hrs. Salary Day: 10th of the month.
             </small>
           </div>
           <div className="actions">
-            <button className="btn" onClick={() => message.info("Payroll export downloaded.")}>
-              Export
-            </button>
             <button
               className="btn primary"
               onClick={handleCalculatePayroll}
@@ -418,7 +619,7 @@ function PayrollContent() {
                         <div>
                           <b>{row.employeeName}</b>
                           <small>
-                            {row.employeeCode} · {row.email}
+                            {row.employeeCode} · {row.email || "No email"}
                           </small>
                         </div>
                       </div>
@@ -472,7 +673,13 @@ function PayrollContent() {
                     </td>
                     <td>
                       {row.isPaid ? (
-                        <span className="pill green">Paid</span>
+                        <button
+                          className="btn"
+                          style={{ padding: "6px 8px", color: "var(--red)" }}
+                          onClick={() => markSalaryUnpaid(row)}
+                        >
+                          Mark unpaid
+                        </button>
                       ) : (
                         <button
                           className="btn"
@@ -499,7 +706,7 @@ function PayrollContent() {
 
         <div className="cardbody">
           <p className="muted" style={{ fontSize: 11 }}>
-            Calculation rule: If an employee's absent days exceed their paid leaves, the excess absent days are deducted from the base salary (excess days × 1-day salary). Overtime pay is calculated as (1-day salary ÷ 8 hours) × overtime hours and added to the estimated salary.
+            Calculation rule: Estimated salary shows payment earned till today = (Present days + Paid leaves used) × 1-day salary + Overtime hours × (1-day salary ÷ 8 hours) − Advance paid. Absent days beyond paid leaves are unpaid. Salary Day is the 10th of every month.
           </p>
         </div>
       </div>
@@ -541,8 +748,194 @@ function PayrollContent() {
               />
             </div>
 
-            <p className="muted" style={{ fontSize: 11 }}>
-              Prototype only: no email is sent. Connect SMTP or a transactional email provider to send real notifications.
+            <div className="field" style={{ marginTop: 12 }}>
+              <label>Select employees to notify</label>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <div style={{ position: "relative", flex: 1 }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setEmpDropdownOpen((prev) => !prev)}
+                    style={{
+                      width: "100%",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      textAlign: "left",
+                      padding: "9px 12px",
+                      background: "#ffffff",
+                      border: "1px solid #dfe6ef",
+                      borderRadius: 9,
+                      fontSize: 12.5,
+                      fontWeight: 500,
+                      color: selectedNotifyIds.length === 0 ? "#64748b" : "var(--ink, #182538)",
+                    }}
+                  >
+                    <span>
+                      {selectedNotifyIds.length === 0
+                        ? "Choose employees..."
+                        : allSelectedForNotify
+                        ? `All employees selected (${selectedNotifyIds.length})`
+                        : `${selectedNotifyIds.length} employee(s) selected`}
+                    </span>
+                    <span style={{ fontSize: 10, color: "#64748b", marginLeft: 8 }}>
+                      {empDropdownOpen ? "▲" : "▼"}
+                    </span>
+                  </button>
+
+                  {empDropdownOpen && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        right: 0,
+                        top: "calc(100% + 6px)",
+                        background: "#ffffff",
+                        border: "1px solid #dfe6ef",
+                        borderRadius: 10,
+                        boxShadow: "0 12px 28px rgba(15, 23, 42, 0.14)",
+                        zIndex: 40,
+                        overflow: "hidden",
+                      }}
+                    >
+                      <div
+                        onClick={toggleSelectAllNotify}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 10,
+                          padding: "10px 12px",
+                          background: "#f8fafc",
+                          borderBottom: "1px solid #e6ebf2",
+                          fontWeight: 700,
+                          fontSize: 12.5,
+                          color: "var(--navy, #182538)",
+                          cursor: "pointer",
+                          userSelect: "none",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={allSelectedForNotify}
+                          onChange={toggleSelectAllNotify}
+                          onClick={(e) => e.stopPropagation()}
+                          style={{
+                            width: 15,
+                            height: 15,
+                            minWidth: 15,
+                            padding: 0,
+                            margin: 0,
+                            accentColor: "var(--blue, #3978f6)",
+                            cursor: "pointer",
+                            boxShadow: "none",
+                          }}
+                        />
+                        <span>Select All ({payrolls.length})</span>
+                      </div>
+
+                      <div style={{ maxHeight: 220, overflowY: "auto", padding: 6 }}>
+                        {payrolls.length === 0 ? (
+                          <div style={{ padding: "10px 12px", fontSize: 12, color: "#64748b", textAlign: "center" }}>
+                            No active employees found.
+                          </div>
+                        ) : (
+                          payrolls.map((empRow) => {
+                            const isChecked = selectedNotifyIds.includes(empRow.employeeId);
+                            return (
+                              <div
+                                key={empRow.employeeId}
+                                onClick={() => toggleSingleNotify(empRow.employeeId)}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 10,
+                                  padding: "8px 10px",
+                                  fontSize: 12.5,
+                                  cursor: "pointer",
+                                  borderRadius: 7,
+                                  background: isChecked ? "#eff6ff" : "transparent",
+                                  marginBottom: 2,
+                                  userSelect: "none",
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => toggleSingleNotify(empRow.employeeId)}
+                                  onClick={(e) => e.stopPropagation()}
+                                  style={{
+                                    width: 15,
+                                    height: 15,
+                                    minWidth: 15,
+                                    padding: 0,
+                                    margin: 0,
+                                    accentColor: "var(--blue, #3978f6)",
+                                    cursor: "pointer",
+                                    boxShadow: "none",
+                                  }}
+                                />
+                                <span
+                                  style={{
+                                    flex: 1,
+                                    fontWeight: isChecked ? 600 : 500,
+                                    color: "var(--ink, #182538)",
+                                    whiteSpace: "nowrap",
+                                    overflow: "hidden",
+                                    textOverflow: "ellipsis",
+                                  }}
+                                >
+                                  {empRow.employeeName}
+                                </span>
+                                {empRow.email ? (
+                                  <span
+                                    style={{
+                                      fontSize: 11,
+                                      color: "#64748b",
+                                      maxWidth: 180,
+                                      whiteSpace: "nowrap",
+                                      overflow: "hidden",
+                                      textOverflow: "ellipsis",
+                                    }}
+                                  >
+                                    {empRow.email}
+                                  </span>
+                                ) : (
+                                  <span
+                                    style={{
+                                      fontSize: 10.5,
+                                      fontWeight: 600,
+                                      color: "#c2414b",
+                                      background: "#fef2f2",
+                                      padding: "2px 7px",
+                                      borderRadius: 99,
+                                    }}
+                                  >
+                                    No email
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="btn primary"
+                  onClick={handleSendNotifications}
+                  disabled={sendingNotifications || selectedNotifyIds.length === 0}
+                  style={{ whiteSpace: "nowrap", padding: "9px 18px", height: 38 }}
+                >
+                  {sendingNotifications ? "Sending..." : "Send"}
+                </button>
+              </div>
+            </div>
+
+            <p className="muted" style={{ fontSize: 11, marginTop: 10 }}>
+              Emails are sent to each selected employee&apos;s saved email address. Employees without an email address are skipped.
             </p>
           </div>
         </div>
@@ -556,7 +949,7 @@ function PayrollContent() {
               ["1", "Review attendance", "Check manual punches, leave, week-offs and holidays."],
               ["2", "Calculate salary", "Working days = Total days − Sundays − Holidays. 1-day rate = Salary ÷ Working days."],
               ["3", "Deductions & Overtime", "Deduct excess absent days × 1-day rate. Add overtime hours × (1-day rate ÷ 8 hrs)."],
-              ["4", "Approve & pay", "Record actual payment reference and date."],
+              ["4", "Approve & pay (10th of month)", "Salary day is the 10th of every month. Record actual payment reference and date."],
             ].map((a) => (
               <div className="task" key={a[0]}>
                 <span className="staticon">{a[0]}</span>

@@ -108,6 +108,7 @@ export const attendanceAPI = {
   list: (params) => api.get("/attendance", { params }),
   get: (id) => api.get(`/attendance/${id}`),
   summary: (employeeId, params) => api.get(`/attendance/summary/${employeeId}`, { params }),
+  mark: (data) => api.post("/attendance", data),
   create: (data) => api.post("/attendance", data),
   update: (id, data) => api.put(`/attendance/${id}`, data),
   delete: (id) => api.delete(`/attendance/${id}`),
@@ -123,7 +124,11 @@ export const payrollAPI = {
   delete: (id) => api.delete(`/payroll/${id}`),
   approve: (id) => api.post(`/payroll/${id}/approve`),
   markPaid: (id, data) => api.post(`/payroll/${id}/mark-paid`, data),
+  markAsPaid: (id, data) => api.post(`/payroll/${id}/mark-paid`, data),
+  markUnpaid: (id) => api.post(`/payroll/${id}/mark-unpaid`),
   generateBulk: (data) => api.post("/payroll/generate-bulk", data),
+  bulkGenerate: (data) => api.post("/payroll/generate-bulk", data),
+  sendNotifications: (data) => api.post("/payroll/send-notifications", data),
 };
 
 // Holidays

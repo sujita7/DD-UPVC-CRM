@@ -451,7 +451,18 @@ export default function Settings() {
                   <p style={{ margin: "2px 0", fontSize: 12, fontWeight: 700, color: "#103567" }}>
                     {form.companyLegalName || "DD UPVC WINDOWS SYSTEM"}
                   </p>
-                  <p style={{ margin: "1px 0", fontSize: 11, color: "#475569" }}>{form.address || "Company Address"}</p>
+                  <p style={{ margin: "1px 0", fontSize: 11, color: "#475569" }}>
+                    {(() => {
+                      const rawAddr = (form.address || "").trim();
+                      const city = (form.city || "").trim();
+                      const state = (form.state || "").trim();
+                      const parts = [];
+                      if (rawAddr) parts.push(rawAddr);
+                      if (city && !rawAddr.toLowerCase().includes(city.toLowerCase())) parts.push(city);
+                      if (state && !rawAddr.toLowerCase().includes(state.toLowerCase())) parts.push(state);
+                      return parts.length > 0 ? parts.join(", ") : "Company Address";
+                    })()}
+                  </p>
                   <p style={{ margin: "1px 0", fontSize: 11, color: "#475569" }}>Phone: {form.phone || "+91 0000000000"}</p>
                   <p style={{ margin: "1px 0", fontSize: 11, color: "#475569" }}>{form.email || "email@domain.com"}</p>
                 </div>

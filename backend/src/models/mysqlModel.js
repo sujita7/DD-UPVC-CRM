@@ -15,8 +15,9 @@ const JSON_COLUMNS = new Set([
   "rawMaterials", "specifications"
 ]);
 
-// In-memory cache of valid column names for each MySQL table
+// In-memory cache of valid column names and date column names for each MySQL table
 const tableColumnsCache = new Map();
+const tableDateColsCache = new Map();
 
 export class MySQLModel {
   constructor(tableName, jsonCols = []) {
@@ -35,11 +36,25 @@ export class MySQLModel {
     try {
       const [rows] = await this.pool.query(`SHOW COLUMNS FROM \`${this.tableName}\``);
       const cols = new Set(rows.map(r => r.Field));
+      const dateCols = new Set(
+        rows
+          .filter(r => (r.Type || "").toLowerCase().startsWith("date") && !(r.Type || "").toLowerCase().startsWith("datetime"))
+          .map(r => r.Field)
+      );
       tableColumnsCache.set(this.tableName, cols);
+      tableDateColsCache.set(this.tableName, dateCols);
       return cols;
     } catch (e) {
       return null;
     }
+  }
+
+  async _getDateColumns() {
+    if (tableDateColsCache.has(this.tableName)) {
+      return tableDateColsCache.get(this.tableName);
+    }
+    await this._getColumns();
+    return tableDateColsCache.get(this.tableName) || new Set();
   }
 
   // Parses row from MySQL to JS object
@@ -49,6 +64,9 @@ export class MySQLModel {
     // Provide both _id and id for 100% frontend compatibility
     obj._id = obj.id;
 
+    const pad = n => String(n).padStart(2, "0");
+    const dateCols = tableDateColsCache.get(this.tableName);
+
     for (const key of Object.keys(obj)) {
       if (this.jsonColumns.has(key) && typeof obj[key] === "string") {
         try {
@@ -56,6 +74,10 @@ export class MySQLModel {
         } catch (e) {
           // keep as string if not valid JSON
         }
+      } else if (dateCols && dateCols.has(key) && obj[key] instanceof Date) {
+        // Return pure YYYY-MM-DD string for MySQL DATE columns to prevent timezone day-shift
+        const d = obj[key];
+        obj[key] = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
       }
     }
     return obj;
@@ -64,7 +86,11 @@ export class MySQLModel {
   // Prepares JS object for MySQL insertion/update
   async _serializeRow(data) {
     const validCols = await this._getColumns();
+    const dateCols = await this._getDateColumns();
     const row = {};
+
+    const pad = n => String(n).padStart(2, "0");
+    const toLocalSQL = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 
     // Standard fallback mapping
     const enriched = { ...data };
@@ -100,7 +126,13 @@ export class MySQLModel {
           row[key] = String(value);
         }
       } else if (value instanceof Date) {
-        row[key] = value.toISOString().slice(0, 19).replace("T", " ");
+        if (dateCols && dateCols.has(key)) {
+          // Format DATE column as YYYY-MM-DD
+          row[key] = `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+        } else {
+          // Format DATETIME column as local YYYY-MM-DD HH:mm:ss
+          row[key] = toLocalSQL(value);
+        }
       } else {
         row[key] = value;
       }
@@ -109,9 +141,22 @@ export class MySQLModel {
   }
 
   // Convert Mongo-style filter to SQL WHERE clause
-  _buildWhere(filter = {}, validCols = null) {
+  _buildWhere(filter = {}, validCols = null, dateCols = null) {
     const conditions = [];
     const params = [];
+    const pad = n => String(n).padStart(2, "0");
+    const toLocalSQL = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+
+    const formatVal = (k, v) => {
+      if (v instanceof Date) {
+        if (dateCols && dateCols.has(k)) {
+          // If the column in MySQL is DATE, format as YYYY-MM-DD
+          return `${v.getFullYear()}-${pad(v.getMonth() + 1)}-${pad(v.getDate())}`;
+        }
+        return toLocalSQL(v);
+      }
+      return v;
+    };
 
     const parseCondition = (rawKey, val) => {
       let col = rawKey === "_id" ? "id" : rawKey;
@@ -154,19 +199,19 @@ export class MySQLModel {
         // Operators: $gte, $lte, $gt, $lt, $ne, $in
         const ops = [];
         if (val.$gte !== undefined) {
-          params.push(val.$gte instanceof Date ? val.$gte.toISOString().slice(0, 19).replace("T", " ") : val.$gte);
+          params.push(formatVal(col, val.$gte));
           ops.push(`${colRef} >= ?`);
         }
         if (val.$lte !== undefined) {
-          params.push(val.$lte instanceof Date ? val.$lte.toISOString().slice(0, 19).replace("T", " ") : val.$lte);
+          params.push(formatVal(col, val.$lte));
           ops.push(`${colRef} <= ?`);
         }
         if (val.$gt !== undefined) {
-          params.push(val.$gt instanceof Date ? val.$gt.toISOString().slice(0, 19).replace("T", " ") : val.$gt);
+          params.push(formatVal(col, val.$gt));
           ops.push(`${colRef} > ?`);
         }
         if (val.$lt !== undefined) {
-          params.push(val.$lt instanceof Date ? val.$lt.toISOString().slice(0, 19).replace("T", " ") : val.$lt);
+          params.push(formatVal(col, val.$lt));
           ops.push(`${colRef} < ?`);
         }
         if (val.$ne !== undefined) {
@@ -175,7 +220,7 @@ export class MySQLModel {
         }
         if (Array.isArray(val.$in) && val.$in.length > 0) {
           const placeholders = val.$in.map(() => "?").join(", ");
-          params.push(...val.$in);
+          params.push(...val.$in.map(item => formatVal(col, item)));
           ops.push(`${colRef} IN (${placeholders})`);
         }
         if (ops.length > 0) {
@@ -184,12 +229,7 @@ export class MySQLModel {
       }
 
       // Simple equality
-      if (val instanceof Date) {
-        params.push(val.toISOString().slice(0, 19).replace("T", " "));
-        return `${colRef} = ?`;
-      }
-
-      params.push(val);
+      params.push(formatVal(col, val));
       return `${colRef} = ?`;
     };
 
@@ -314,7 +354,8 @@ export class MySQLModel {
 
   async _executeChain(state, isSingle) {
     const validCols = await this._getColumns();
-    const { whereSQL, params } = this._buildWhere(state.filter, validCols);
+    const dateCols = await this._getDateColumns();
+    const { whereSQL, params } = this._buildWhere(state.filter, validCols, dateCols);
     let sql = `SELECT * FROM \`${this.tableName}\` ${whereSQL}`;
 
     if (state.sort) {
@@ -417,6 +458,50 @@ export class MySQLModel {
     return this._createQueryChain(filter, true);
   }
 
+  findOneAndUpdate(filter, updateData, options = { new: true, upsert: false }) {
+    const execute = async () => {
+      let existing = await this.findOne(filter);
+
+      if (!existing) {
+        if (!options.upsert) return null;
+
+        // Create new record with filter fields + updates
+        const updates = updateData.$set ? { ...updateData.$set } : { ...updateData };
+        delete updates.$set;
+        delete updates._id;
+
+        const newDocData = { ...filter, ...updates };
+        const instance = this.createInstance(newDocData);
+        await instance.save();
+        const savedId = instance.id || instance._id;
+        return savedId ? await this.findById(savedId) : instance;
+      }
+
+      // Record exists: update it
+      const actualId = String(existing.id || existing._id);
+      const updates = updateData.$set ? { ...updateData.$set } : { ...updateData };
+      delete updates.$set;
+      delete updates._id;
+
+      const serialized = await this._serializeRow(updates);
+      const cols = Object.keys(serialized);
+      if (cols.length > 0) {
+        const setSQL = cols.map(c => `\`${c}\` = ?`).join(", ");
+        const vals = [...Object.values(serialized), actualId];
+        await this.pool.query(`UPDATE \`${this.tableName}\` SET ${setSQL} WHERE id = ?`, vals);
+      }
+
+      return options.new ? await this.findById(actualId) : existing;
+    };
+
+    const promise = execute();
+    promise.lean = () => promise;
+    promise.populate = () => promise;
+    promise.select = () => promise;
+    promise.exec = () => promise;
+    return promise;
+  }
+
   findById(id) {
     return this._createQueryChain({ id }, true);
   }
@@ -451,17 +536,45 @@ export class MySQLModel {
     return promise;
   }
 
-  async findByIdAndDelete(id) {
-    const existing = await this.findById(id);
-    if (existing) {
-      await this.pool.query(`DELETE FROM \`${this.tableName}\` WHERE id = ?`, [String(id)]);
-    }
-    return existing;
+  findByIdAndDelete(id) {
+    const execute = async () => {
+      const existing = await this.findById(id);
+      if (existing) {
+        await this.pool.query(`DELETE FROM \`${this.tableName}\` WHERE id = ?`, [String(id)]);
+      }
+      return existing;
+    };
+
+    const promise = execute();
+    promise.lean = () => promise;
+    promise.populate = () => promise;
+    promise.select = () => promise;
+    promise.exec = () => promise;
+    return promise;
+  }
+
+  findOneAndDelete(filter) {
+    const execute = async () => {
+      const existing = await this.findOne(filter);
+      if (existing) {
+        const actualId = String(existing.id || existing._id);
+        await this.pool.query(`DELETE FROM \`${this.tableName}\` WHERE id = ?`, [actualId]);
+      }
+      return existing;
+    };
+
+    const promise = execute();
+    promise.lean = () => promise;
+    promise.populate = () => promise;
+    promise.select = () => promise;
+    promise.exec = () => promise;
+    return promise;
   }
 
   async deleteOne(filter) {
     const validCols = await this._getColumns();
-    const { whereSQL, params } = this._buildWhere(filter, validCols);
+    const dateCols = await this._getDateColumns();
+    const { whereSQL, params } = this._buildWhere(filter, validCols, dateCols);
     if (!whereSQL) return { deletedCount: 0 };
     const [res] = await this.pool.query(`DELETE FROM \`${this.tableName}\` ${whereSQL} LIMIT 1`, params);
     return { deletedCount: res.affectedRows };
@@ -469,14 +582,16 @@ export class MySQLModel {
 
   async deleteMany(filter) {
     const validCols = await this._getColumns();
-    const { whereSQL, params } = this._buildWhere(filter, validCols);
+    const dateCols = await this._getDateColumns();
+    const { whereSQL, params } = this._buildWhere(filter, validCols, dateCols);
     const [res] = await this.pool.query(`DELETE FROM \`${this.tableName}\` ${whereSQL}`, params);
     return { deletedCount: res.affectedRows };
   }
 
   async countDocuments(filter = {}) {
     const validCols = await this._getColumns();
-    const { whereSQL, params } = this._buildWhere(filter, validCols);
+    const dateCols = await this._getDateColumns();
+    const { whereSQL, params } = this._buildWhere(filter, validCols, dateCols);
     const [rows] = await this.pool.query(`SELECT COUNT(*) AS total FROM \`${this.tableName}\` ${whereSQL}`, params);
     return Number(rows[0]?.total || 0);
   }

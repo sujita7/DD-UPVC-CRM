@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { salesOrderAPI, customerAPI, productAPI } from "../services/api";
+import { UPVC_WINDOW_DESIGNS, WINDOW_DESIGN_CATEGORIES } from "../data/windowDesigns";
 
 function orderStatusPill(s) {
   const x = (s || "").toLowerCase();
@@ -38,8 +39,9 @@ export default function SalesOrders() {
   const [viewMode, setViewMode] = useState("list");
   const [editingOrder, setEditingOrder] = useState(null);
 
-  // Quick category filter for adding line items
-  const [categoryFilter, setCategoryFilter] = useState("All");
+  // Quick category filters for windows and raw materials
+  const [windowCategoryFilter, setWindowCategoryFilter] = useState("All Categories");
+  const [rawCategoryFilter, setRawCategoryFilter] = useState("All");
 
   const [form, setForm] = useState({
     customerId: "",
@@ -48,21 +50,24 @@ export default function SalesOrders() {
     deliveryDate: dayjs().add(30, "day").format("YYYY-MM-DD"),
     status: "confirmed",
     fulfillmentMeasurement: "tentative",
-    advancePaid: 35000,
+    advancePaid: "",
     notes: "",
     lineItems: [
       {
-        productId: "",
-        productCode: "WIN-3TRK-INV",
-        description: "3 TRACK WINDOW",
+        productId: "SW-02",
+        productCode: "SW-02",
+        windowType: "3 Track Sliding Window",
+        description: "3 Track Sliding Window",
         width: 1785,
         height: 2018,
         sqFt: 39.63,
         quantity: 1,
+        rate: 690,
         unitPrice: 690,
         total: 27344.7,
       },
     ],
+    rawMaterials: [],
   });
 
   const fetchOrders = async () => {
@@ -110,21 +115,24 @@ export default function SalesOrders() {
       deliveryDate: dayjs().add(30, "day").format("YYYY-MM-DD"),
       status: "confirmed",
       fulfillmentMeasurement: "tentative",
-      advancePaid: 0,
+      advancePaid: "",
       notes: "Fabrication according to verified Prominance uPVC specifications. FOR delivery basis.",
       lineItems: [
         {
-          productId: "",
-          productCode: "WIN-3TRK-INV",
-          description: "3 TRACK WINDOW",
+          productId: "SW-02",
+          productCode: "SW-02",
+          windowType: "3 Track Sliding Window",
+          description: "3 Track Sliding Window",
           width: 1785,
           height: 2018,
           sqFt: 39.63,
           quantity: 1,
+          rate: 690,
           unitPrice: 690,
           total: 27344.7,
         },
       ],
+      rawMaterials: [],
     });
     setViewMode("form");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -142,34 +150,40 @@ export default function SalesOrders() {
       const w = Number(it.width) || 0;
       const h = Number(it.height) || 0;
       const computedSqFt = w > 0 && h > 0 ? Math.round(((w * h) / 90900) * 100) / 100 : Number(it.sqFt || 0);
-      const rate = Number(it.unitPrice || it.rate || 690);
+      const rate = Number(it.unitPrice !== undefined ? it.unitPrice : it.rate !== undefined ? it.rate : 690);
       const qty = Number(it.quantity) || 1;
       const total = computedSqFt > 0 ? Math.round(computedSqFt * rate * qty * 10) / 10 : Number(it.total || rate * qty);
 
       return {
         productId: it.productId || "",
         productCode: it.productCode || "",
-        description: it.description || "Window Unit",
-        width: w,
-        height: h,
-        sqFt: computedSqFt,
+        windowType: it.windowType || it.description || "Window Unit",
+        description: it.description || it.windowType || "Window Unit",
+        width: w > 0 ? w : "",
+        height: h > 0 ? h : "",
+        sqFt: computedSqFt > 0 ? computedSqFt : "",
         quantity: qty,
-        unitPrice: rate,
+        rate: rate > 0 ? rate : "",
+        unitPrice: rate > 0 ? rate : "",
         total,
       };
     }) : [
       {
-        productId: "",
-        productCode: "WIN-3TRK-INV",
-        description: "3 TRACK WINDOW",
+        productId: "SW-02",
+        productCode: "SW-02",
+        windowType: "3 Track Sliding Window",
+        description: "3 Track Sliding Window",
         width: 1500,
         height: 1500,
         sqFt: 24.75,
         quantity: 1,
+        rate: 690,
         unitPrice: 690,
         total: 17077.5,
       },
     ];
+
+    const mappedRaw = Array.isArray(order.rawMaterials) ? order.rawMaterials : [];
 
     setForm({
       customerId: order.customer?._id || order.customer || "",
@@ -178,40 +192,69 @@ export default function SalesOrders() {
       deliveryDate: order.deliveryDate ? dayjs(order.deliveryDate).format("YYYY-MM-DD") : dayjs().add(30, "day").format("YYYY-MM-DD"),
       status: order.status || "confirmed",
       fulfillmentMeasurement: order.fulfillmentMeasurement || "tentative",
-      advancePaid: Number(order.advancePaid || 0),
+      advancePaid: order.advancePaid !== undefined && order.advancePaid !== null && Number(order.advancePaid) > 0 ? Number(order.advancePaid) : "",
       notes: order.notes || "",
       lineItems: mappedItems,
+      rawMaterials: mappedRaw.map((rm) => ({
+        productId: rm.productId || "",
+        productCode: rm.productCode || "",
+        description: rm.description || "",
+        meter: rm.meter !== undefined ? rm.meter : "",
+        sqFt: rm.sqFt !== undefined ? rm.sqFt : "",
+        quantity: rm.quantity !== undefined ? rm.quantity : 1,
+        rate: rm.rate !== undefined ? rm.rate : rm.unitPrice !== undefined ? rm.unitPrice : "",
+        total: Number(rm.total) || 0,
+      })),
     });
     setViewMode("form");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleProductSelect = (idx, prodId) => {
-    const prod = products.find((p) => p._id === prodId || p.id === prodId);
-    if (!prod) return;
-
+  // Handlers for Window & Door Measurement Grid
+  const handleWindowSelect = (idx, designId) => {
     const updated = [...form.lineItems];
     const item = { ...updated[idx] };
-    item.productId = prod._id || prod.id;
-    item.productCode = prod.productCode || "";
-    item.description = `${prod.name} ${prod.productCode ? `(${prod.productCode})` : ""}`;
 
-    // Auto-populate price
-    if (Number(prod.pricePerSqFt) > 0) {
-      item.unitPrice = Number(prod.pricePerSqFt);
-    } else if (Number(prod.pricePerPiece) > 0) {
-      item.unitPrice = Number(prod.pricePerPiece);
-    } else if (Number(prod.pricePerMeter) > 0) {
-      item.unitPrice = Number(prod.pricePerMeter);
+    if (designId === "OTHER") {
+      item.productId = "OTHER";
+      item.productCode = "CUSTOM";
+      item.windowType = "";
+      item.description = "";
+      updated[idx] = item;
+      setForm({ ...form, lineItems: updated });
+      return;
     }
+
+    if (!designId) {
+      item.productId = "";
+      item.productCode = "";
+      item.windowType = "";
+      item.description = "";
+      item.rate = "";
+      item.unitPrice = "";
+      item.total = 0;
+      updated[idx] = item;
+      setForm({ ...form, lineItems: updated });
+      return;
+    }
+
+    const design = UPVC_WINDOW_DESIGNS.find((d) => d.id === designId);
+    if (!design) return;
+
+    item.productId = design.id;
+    item.productCode = design.id;
+    item.windowType = design.name;
+    item.description = design.name;
+    item.rate = Number(design.defaultRate) || 690;
+    item.unitPrice = Number(design.defaultRate) || 690;
 
     const w = Number(item.width) || 0;
     const h = Number(item.height) || 0;
     if (w > 0 && h > 0) {
       item.sqFt = Math.round(((w * h) / 90900) * 100) / 100;
-      item.total = Math.round(item.sqFt * item.unitPrice * (Number(item.quantity) || 1) * 10) / 10;
+      item.total = Math.round(item.sqFt * Number(item.rate) * (Number(item.quantity) || 1) * 10) / 10;
     } else {
-      item.total = Math.round(item.unitPrice * (Number(item.quantity) || 1));
+      item.total = Math.round(Number(item.rate) * (Number(item.quantity) || 1));
     }
 
     updated[idx] = item;
@@ -224,12 +267,31 @@ export default function SalesOrders() {
 
     const w = Number(field === "width" ? val : item.width) || 0;
     const h = Number(field === "height" ? val : item.height) || 0;
-    const rate = Number(field === "unitPrice" ? val : item.unitPrice) || 0;
+    const rate = Number(field === "rate" || field === "unitPrice" ? val : item.rate || item.unitPrice) || 0;
     const qty = Number(field === "quantity" ? val : item.quantity) || 1;
 
-    if (w > 0 && h > 0) {
-      item.sqFt = Math.round(((w * h) / 90900) * 100) / 100;
-      item.total = Math.round(item.sqFt * rate * qty * 10) / 10;
+    if (field === "rate") {
+      item.unitPrice = val;
+    } else if (field === "unitPrice") {
+      item.rate = val;
+    }
+
+    if (field === "windowType") {
+      item.description = val;
+    } else if (field === "description") {
+      item.windowType = val;
+    }
+
+    if (field === "width" || field === "height") {
+      if (w > 0 && h > 0) {
+        item.sqFt = Math.round(((w * h) / 90900) * 100) / 100;
+      }
+    }
+
+    const sqFt = Number(field === "sqFt" ? val : item.sqFt) || 0;
+
+    if (sqFt > 0) {
+      item.total = Math.round(sqFt * rate * qty * 10) / 10;
     } else {
       item.total = Math.round(rate * qty);
     }
@@ -245,22 +307,24 @@ export default function SalesOrders() {
         ...form.lineItems,
         {
           productId: "",
-          productCode: "WIN-3TRK-INV",
-          description: "3 TRACK WINDOW",
-          width: 1500,
-          height: 1500,
-          sqFt: 24.75,
+          productCode: "",
+          windowType: "",
+          description: "",
+          width: "",
+          height: "",
+          sqFt: "",
           quantity: 1,
-          unitPrice: 690,
-          total: 17077.5,
+          rate: "",
+          unitPrice: "",
+          total: 0,
         },
       ],
     });
   };
 
   const handleRemoveLine = (idx) => {
-    if (form.lineItems.length === 1) {
-      message.warning("Sales order must contain at least one line item.");
+    if (form.lineItems.length === 1 && (!form.rawMaterials || form.rawMaterials.length === 0)) {
+      message.warning("Sales order must contain at least one line item or raw material.");
       return;
     }
     setForm({
@@ -269,24 +333,158 @@ export default function SalesOrders() {
     });
   };
 
-  const calculateSubtotal = () =>
-    form.lineItems.reduce((acc, it) => acc + (Number(it.total) || 0), 0);
+  // Handlers for Raw Materials Grid (Meter, Sq. Ft & Qty Columns)
+  const handleRawMaterialSelect = (idx, prodId) => {
+    const updated = [...(form.rawMaterials || [])];
+    const item = { ...updated[idx] };
 
-  const totalSqFt = form.lineItems.reduce(
+    if (prodId === "OTHER") {
+      item.productId = "OTHER";
+      item.productCode = "CUSTOM";
+      item.description = "";
+      updated[idx] = item;
+      setForm({ ...form, rawMaterials: updated });
+      return;
+    }
+
+    if (!prodId) {
+      item.productId = "";
+      item.productCode = "";
+      item.description = "";
+      item.meter = "";
+      item.sqFt = "";
+      item.rate = "";
+      item.total = 0;
+      updated[idx] = item;
+      setForm({ ...form, rawMaterials: updated });
+      return;
+    }
+
+    const prod = products.find((p) => (p._id || p.id) === prodId);
+    if (!prod) return;
+
+    item.productId = prod._id || prod.id;
+    item.productCode = prod.productCode || "";
+    item.description = `${prod.name} ${prod.productCode ? `(${prod.productCode})` : ""}`;
+
+    const rate = Number(prod.pricePerMeter) > 0 ? Number(prod.pricePerMeter) : Number(prod.pricePerPiece) || 0;
+    item.rate = rate;
+    const meter = Number(item.meter) > 0 ? Number(item.meter) : Number(prod.profileLength) || 5.8;
+    item.meter = meter;
+    const qty = Number(item.quantity) || 1;
+    const sqFt = Number(item.sqFt) || 0;
+
+    let total = 0;
+    if (sqFt > 0) {
+      total = Math.round(sqFt * rate * qty * 10) / 10;
+    } else if (meter > 0) {
+      total = Math.round(meter * rate * qty * 10) / 10;
+    } else {
+      total = Math.round(rate * qty * 10) / 10;
+    }
+
+    item.total = total;
+    updated[idx] = item;
+    setForm({ ...form, rawMaterials: updated });
+  };
+
+  const handleRawMaterialChange = (idx, field, val) => {
+    const updated = [...(form.rawMaterials || [])];
+    const item = { ...updated[idx], [field]: val };
+    const meter = Number(field === "meter" ? val : item.meter) || 0;
+    const sqFt = Number(field === "sqFt" ? val : item.sqFt) || 0;
+    const qty = Number(field === "quantity" ? val : item.quantity) || 1;
+    const rate = Number(field === "rate" ? val : item.rate) || 0;
+
+    let total = 0;
+    if (sqFt > 0) {
+      total = Math.round(sqFt * rate * qty * 10) / 10;
+    } else if (meter > 0) {
+      total = Math.round(meter * rate * qty * 10) / 10;
+    } else {
+      total = Math.round(rate * qty * 10) / 10;
+    }
+
+    item.total = total;
+    updated[idx] = item;
+    setForm({ ...form, rawMaterials: updated });
+  };
+
+  const handleAddRawMaterial = () => {
+    setForm({
+      ...form,
+      rawMaterials: [
+        ...(form.rawMaterials || []),
+        {
+          productId: "",
+          productCode: "",
+          description: "",
+          meter: "",
+          sqFt: "",
+          quantity: 1,
+          rate: "",
+          total: 0,
+        },
+      ],
+    });
+  };
+
+  const handleRemoveRawMaterial = (idx) => {
+    setForm({
+      ...form,
+      rawMaterials: (form.rawMaterials || []).filter((_, i) => i !== idx),
+    });
+  };
+
+  // Filter valid lines
+  const validWindowLines = form.lineItems.filter(
+    (it) => (it.windowType && it.windowType.trim() && it.windowType !== "Custom Window") ||
+            (it.description && it.description.trim() && it.description !== "Window Unit") ||
+            Number(it.total) > 0 ||
+            Number(it.rate || it.unitPrice) > 0 ||
+            (Number(it.width) > 0 && Number(it.height) > 0)
+  );
+
+  const validRawLines = (form.rawMaterials || []).filter(
+    (rm) => (rm.description && rm.description.trim()) ||
+            Number(rm.total) > 0 ||
+            Number(rm.rate) > 0 ||
+            Number(rm.meter) > 0 ||
+            Number(rm.sqFt) > 0
+  );
+
+  const windowSubtotal = Math.round(validWindowLines.reduce((acc, it) => acc + (Number(it.total) || 0), 0));
+  const rawMaterialSubtotal = Math.round(validRawLines.reduce((acc, it) => acc + (Number(it.total) || 0), 0));
+  const subtotal = windowSubtotal + rawMaterialSubtotal;
+  const tax = Math.round(subtotal * 0.18);
+  const totalAmount = subtotal + tax;
+  const advancePaid = Number(form.advancePaid) || 0;
+  const balanceDue = Math.max(0, totalAmount - advancePaid);
+
+  const totalSqFt = validWindowLines.reduce(
     (acc, it) => acc + (Number(it.sqFt) || 0) * (Number(it.quantity) || 1),
     0
   );
+  const totalRawMeters = validRawLines.reduce((acc, it) => acc + (Number(it.meter) || 0), 0);
+  const totalRawSqFt = validRawLines.reduce(
+    (acc, it) => acc + (Number(it.sqFt) || 0) * (Number(it.quantity) || 1),
+    0
+  );
+  const totalRawQty = validRawLines.reduce((acc, it) => acc + (Number(it.quantity) || 1), 0);
+
+  // Distinct categories for the 34 Raw Materials catalogue
+  const distinctRawCategories = Array.from(new Set(products.map((p) => p.category).filter(Boolean)));
 
   const handleSaveOrder = async () => {
     if (!form.customerId) {
       message.error("Please select a customer.");
       return;
     }
-    const subtotal = Math.round(calculateSubtotal());
-    const tax = Math.round(subtotal * 0.18);
-    const totalAmount = subtotal + tax;
-    const advancePaid = Number(form.advancePaid) || 0;
-    const balanceDue = Math.max(0, totalAmount - advancePaid);
+
+    if (validWindowLines.length === 0 && validRawLines.length === 0) {
+      message.error("Please add at least one window item or raw material before saving.");
+      return;
+    }
 
     try {
       const payload = {
@@ -299,16 +497,29 @@ export default function SalesOrders() {
         advancePaid,
         balanceDue,
         notes: form.notes,
-        items: form.lineItems.map((it) => ({
+        items: validWindowLines.map((it) => ({
           productId: it.productId,
           productCode: it.productCode,
-          description: it.description,
+          description: it.width && it.height ? `${it.windowType || it.description} (${it.width}x${it.height}mm)` : it.windowType || it.description || "Window Unit",
+          windowType: it.windowType || it.description,
           width: Number(it.width) || 0,
           height: Number(it.height) || 0,
           sqFt: Number(it.sqFt) || 0,
           quantity: Number(it.quantity) || 1,
-          unitPrice: Number(it.unitPrice) || 0,
+          unitPrice: Number(it.rate || it.unitPrice) || 0,
+          rate: Number(it.rate || it.unitPrice) || 0,
           total: Number(it.total) || 0,
+        })),
+        rawMaterials: validRawLines.map((rm) => ({
+          productId: rm.productId,
+          productCode: rm.productCode,
+          description: rm.description,
+          meter: Number(rm.meter) || 0,
+          sqFt: Number(rm.sqFt) || 0,
+          quantity: Number(rm.quantity) || 1,
+          unitPrice: Number(rm.rate) || 0,
+          rate: Number(rm.rate) || 0,
+          total: Number(rm.total) || 0,
         })),
         subtotal,
         taxAmount: tax,
@@ -369,12 +580,6 @@ export default function SalesOrders() {
 
   // If in "form" mode, render the full page dedicated editor (NO OVERLAY MODAL)
   if (viewMode === "form") {
-    const subtotal = Math.round(calculateSubtotal());
-    const tax = Math.round(subtotal * 0.18);
-    const totalAmount = subtotal + tax;
-    const advancePaid = Number(form.advancePaid) || 0;
-    const balanceDue = Math.max(0, totalAmount - advancePaid);
-
     return (
       <div style={{ maxWidth: 1200, margin: "0 auto", paddingBottom: 40 }}>
         {/* Navigation Breadcrumb & Back Bar */}
@@ -478,8 +683,12 @@ export default function SalesOrders() {
                 <label>Advance Payment Received (₹)</label>
                 <input
                   type="number"
-                  value={form.advancePaid}
-                  onChange={(e) => setForm({ ...form, advancePaid: Number(e.target.value) || 0 })}
+                  value={form.advancePaid !== undefined && form.advancePaid !== null ? form.advancePaid : ""}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setForm({ ...form, advancePaid: val === "" ? "" : Number(val) });
+                  }}
+                  onWheel={(e) => e.target.blur()}
                   placeholder="₹ 0"
                 />
               </div>
@@ -487,31 +696,30 @@ export default function SalesOrders() {
           </div>
         </div>
 
-        {/* Section 2: Line Items & Measurement Grid Card */}
+        {/* Section 2: Window & Door Measurement Grid */}
         <div className="card" style={{ marginBottom: 20 }}>
           <div className="cardhead" style={{ borderBottom: "1px solid var(--line)" }}>
             <div>
-              <h3 style={{ margin: 0, color: "#103567" }}>2. Window &amp; Hardware Line Items</h3>
+              <h3 style={{ margin: 0, color: "#103567" }}>2. Window &amp; Door Measurement Grid</h3>
               <small className="muted">
-                Select from 12 Prominance categories (Windows, Doors, Profiles, Glazing Beads, Aluminium &amp; 34 Plastic Accessories).
+                Select from 59 UPVC Window &amp; Door Master Designs or choose <b>"➕ Other / Custom Window"</b> to enter manually.
               </small>
             </div>
             <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
               <select
                 className="btn"
                 style={{ fontSize: 12, padding: "5px 10px" }}
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
+                value={windowCategoryFilter}
+                onChange={(e) => setWindowCategoryFilter(e.target.value)}
               >
-                <option value="All">All 12 Categories</option>
-                {distinctCategories.map((c) => (
+                {WINDOW_DESIGN_CATEGORIES.map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
                 ))}
               </select>
               <button className="btn primary" style={{ fontSize: 12 }} onClick={handleAddLine}>
-                ＋ Add Line Item
+                ＋ Add Window / Door
               </button>
             </div>
           </div>
@@ -521,14 +729,14 @@ export default function SalesOrders() {
               <thead>
                 <tr style={{ background: "#f8fafc" }}>
                   <th style={{ width: 40, textAlign: "center" }}>#</th>
-                  <th style={{ minWidth: 260 }}>Select Item from Prominance Catalogue</th>
-                  <th style={{ minWidth: 200 }}>Description / Custom Label</th>
+                  <th style={{ minWidth: 260 }}>Select UPVC Window / Door Design</th>
+                  <th style={{ minWidth: 180 }}>Window Description</th>
                   <th style={{ width: 90 }}>Width (mm)</th>
                   <th style={{ width: 90 }}>Height (mm)</th>
                   <th style={{ width: 85 }}>Sq. Ft</th>
-                  <th style={{ width: 70 }}>Qty</th>
-                  <th style={{ width: 100 }}>Rate (₹)</th>
-                  <th style={{ width: 110, textAlign: "right" }}>Total (₹)</th>
+                  <th style={{ width: 85, textAlign: "center" }}>Qty</th>
+                  <th style={{ width: 100 }}>Rate (₹/sqft)</th>
+                  <th style={{ width: 110, textAlign: "right" }}>Amount (₹)</th>
                   <th style={{ width: 40, textAlign: "center" }}>✕</th>
                 </tr>
               </thead>
@@ -540,30 +748,21 @@ export default function SalesOrders() {
                       <select
                         style={{ width: "100%", fontSize: 12, padding: "6px 8px" }}
                         value={item.productId || ""}
-                        onChange={(e) => handleProductSelect(idx, e.target.value)}
+                        onChange={(e) => handleWindowSelect(idx, e.target.value)}
                       >
-                        <option value="">-- Choose from Catalogue --</option>
-                        {distinctCategories
-                          .filter((cat) => categoryFilter === "All" || cat === categoryFilter)
+                        <option value="">-- Select Window / Door Design --</option>
+                        <option value="OTHER" style={{ fontWeight: 700, color: "#103567" }}>
+                          ➕ Other / Custom Window (Enter Manually)
+                        </option>
+                        {WINDOW_DESIGN_CATEGORIES.filter((c) => c !== "All Categories")
+                          .filter((cat) => windowCategoryFilter === "All Categories" || cat === windowCategoryFilter)
                           .map((cat) => (
-                            <optgroup key={cat} label={`📂 ${cat}`}>
-                              {products
-                                .filter((p) => p.category === cat)
-                                .map((p) => {
-                                  const priceLabel =
-                                    p.pricePerSqFt > 0
-                                      ? `₹${p.pricePerSqFt}/sqft`
-                                      : p.pricePerPiece > 0
-                                      ? `₹${p.pricePerPiece}/pc`
-                                      : p.pricePerMeter > 0
-                                      ? `₹${p.pricePerMeter}/m`
-                                      : "";
-                                  return (
-                                    <option key={p._id || p.id} value={p._id || p.id}>
-                                      {p.name} {p.productCode ? `(${p.productCode})` : ""} {priceLabel ? `- ${priceLabel}` : ""}
-                                    </option>
-                                  );
-                                })}
+                            <optgroup key={cat} label={`🪟 ${cat}`}>
+                              {UPVC_WINDOW_DESIGNS.filter((w) => w.category === cat).map((w) => (
+                                <option key={w.id} value={w.id}>
+                                  {w.name} (₹{w.defaultRate}/sqft)
+                                </option>
+                              ))}
                             </optgroup>
                           ))}
                       </select>
@@ -571,9 +770,9 @@ export default function SalesOrders() {
                     <td>
                       <input
                         style={{ width: "100%", fontSize: 12, padding: "5px 8px" }}
-                        placeholder="Item name / Custom specs"
-                        value={item.description}
-                        onChange={(e) => handleLineChange(idx, "description", e.target.value)}
+                        placeholder={item.productId === "OTHER" ? "Enter custom window name..." : "e.g. 3 Track Sliding Window"}
+                        value={item.windowType || item.description || ""}
+                        onChange={(e) => handleLineChange(idx, "windowType", e.target.value)}
                       />
                     </td>
                     <td>
@@ -581,8 +780,9 @@ export default function SalesOrders() {
                         type="number"
                         style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
                         placeholder="W (mm)"
-                        value={item.width || ""}
+                        value={item.width !== undefined ? item.width : ""}
                         onChange={(e) => handleLineChange(idx, "width", e.target.value)}
+                        onWheel={(e) => e.target.blur()}
                       />
                     </td>
                     <td>
@@ -590,8 +790,9 @@ export default function SalesOrders() {
                         type="number"
                         style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
                         placeholder="H (mm)"
-                        value={item.height || ""}
+                        value={item.height !== undefined ? item.height : ""}
                         onChange={(e) => handleLineChange(idx, "height", e.target.value)}
+                        onWheel={(e) => e.target.blur()}
                       />
                     </td>
                     <td>
@@ -599,8 +800,9 @@ export default function SalesOrders() {
                         type="number"
                         step="0.01"
                         style={{ width: "100%", fontSize: 12, padding: "5px 6px", background: "#f8fafc", fontWeight: 600 }}
-                        value={item.sqFt || ""}
+                        value={item.sqFt !== undefined ? item.sqFt : ""}
                         onChange={(e) => handleLineChange(idx, "sqFt", e.target.value)}
+                        onWheel={(e) => e.target.blur()}
                         placeholder="Sq. Ft"
                       />
                     </td>
@@ -608,18 +810,21 @@ export default function SalesOrders() {
                       <input
                         type="number"
                         min="1"
-                        style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
-                        value={item.quantity || 1}
+                        style={{ width: "100%", minWidth: 65, fontSize: 12, padding: "5px 6px", textAlign: "center" }}
+                        value={item.quantity !== undefined ? item.quantity : 1}
                         onChange={(e) => handleLineChange(idx, "quantity", e.target.value)}
+                        onWheel={(e) => e.target.blur()}
+                        placeholder="Qty"
                       />
                     </td>
                     <td>
                       <input
                         type="number"
                         style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
-                        value={item.unitPrice || ""}
-                        onChange={(e) => handleLineChange(idx, "unitPrice", e.target.value)}
-                        placeholder="₹"
+                        value={item.rate !== undefined ? item.rate : item.unitPrice !== undefined ? item.unitPrice : ""}
+                        onChange={(e) => handleLineChange(idx, "rate", e.target.value)}
+                        onWheel={(e) => e.target.blur()}
+                        placeholder="₹ Rate"
                       />
                     </td>
                     <td style={{ textAlign: "right", fontWeight: 700, color: "#103567", fontSize: 13 }}>
@@ -641,14 +846,185 @@ export default function SalesOrders() {
               <tfoot>
                 <tr style={{ background: "#f8fafc", fontWeight: 700, borderTop: "2px solid #cbd5e1" }}>
                   <td colSpan={5} style={{ textAlign: "right", padding: "10px" }}>
-                    TOTAL FABRICATION AREA:
+                    TOTAL WINDOW FABRICATION AREA:
                   </td>
                   <td style={{ padding: "10px", color: "#103567" }}>{totalSqFt.toFixed(2)} Sq. Ft</td>
                   <td style={{ padding: "10px", textAlign: "right" }} colSpan={2}>
-                    SUBTOTAL:
+                    WINDOW SUBTOTAL:
                   </td>
                   <td style={{ textAlign: "right", padding: "10px", color: "#103567", fontSize: 14 }}>
-                    ₹{subtotal.toLocaleString("en-IN")}
+                    ₹{windowSubtotal.toLocaleString("en-IN")}
+                  </td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
+        {/* Section 3: Raw Materials & Profiles Grid */}
+        <div className="card" style={{ marginBottom: 20 }}>
+          <div className="cardhead" style={{ borderBottom: "1px solid var(--line)" }}>
+            <div>
+              <h3 style={{ margin: 0, color: "#103567" }}>3. Raw Materials &amp; Profiles Grid</h3>
+              <small className="muted">
+                Select from Prominance raw materials catalogue or choose <b>"➕ Other / Custom Raw Material"</b> to enter manually with <b>Meter (m)</b>, <b>Sq. Ft</b>, and <b>Qty</b>.
+              </small>
+            </div>
+            <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+              <select
+                className="btn"
+                style={{ fontSize: 12, padding: "5px 10px" }}
+                value={rawCategoryFilter}
+                onChange={(e) => setRawCategoryFilter(e.target.value)}
+              >
+                <option value="All">All Raw Material Categories</option>
+                {distinctRawCategories.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <button className="btn primary" style={{ fontSize: 12 }} onClick={handleAddRawMaterial}>
+                ＋ Add Raw Material
+              </button>
+            </div>
+          </div>
+
+          <div className="tablewrap" style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", fontSize: 12 }}>
+              <thead>
+                <tr style={{ background: "#f8fafc" }}>
+                  <th style={{ width: 40, textAlign: "center" }}>#</th>
+                  <th style={{ minWidth: 260 }}>Select Prominance Raw Material</th>
+                  <th style={{ minWidth: 180 }}>Profile / Item Description</th>
+                  <th style={{ width: 95 }}>Meter (m)</th>
+                  <th style={{ width: 85 }}>Sq. Ft</th>
+                  <th style={{ width: 85, textAlign: "center" }}>Qty</th>
+                  <th style={{ width: 95 }}>Rate (₹)</th>
+                  <th style={{ width: 110, textAlign: "right" }}>Amount (₹)</th>
+                  <th style={{ width: 40, textAlign: "center" }}>✕</th>
+                </tr>
+              </thead>
+              <tbody>
+                {form.rawMaterials && form.rawMaterials.length > 0 ? (
+                  form.rawMaterials.map((rm, idx) => (
+                    <tr key={idx}>
+                      <td style={{ textAlign: "center", fontWeight: 600 }}>{idx + 1}</td>
+                      <td>
+                        <select
+                          style={{ width: "100%", fontSize: 12, padding: "6px 8px" }}
+                          value={rm.productId || ""}
+                          onChange={(e) => handleRawMaterialSelect(idx, e.target.value)}
+                        >
+                          <option value="">-- Select Raw Material --</option>
+                          <option value="OTHER" style={{ fontWeight: 700, color: "#103567" }}>
+                            ➕ Other / Custom Raw Material (Enter Manually)
+                          </option>
+                          {distinctRawCategories
+                            .filter((cat) => rawCategoryFilter === "All" || cat === rawCategoryFilter)
+                            .map((cat) => (
+                              <optgroup key={cat} label={`📦 ${cat}`}>
+                                {products
+                                  .filter((p) => p.category === cat)
+                                  .map((p) => {
+                                    const rateVal = p.pricePerMeter > 0 ? p.pricePerMeter : p.pricePerPiece || 0;
+                                    return (
+                                      <option key={p._id || p.id} value={p._id || p.id}>
+                                        {p.name} {p.productCode ? `(${p.productCode})` : ""} - ₹{rateVal}/m
+                                      </option>
+                                    );
+                                  })}
+                              </optgroup>
+                            ))}
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          style={{ width: "100%", fontSize: 12, padding: "5px 8px" }}
+                          placeholder={rm.productId === "OTHER" ? "Enter custom raw material description..." : "Profile / Item Description"}
+                          value={rm.description}
+                          onChange={(e) => handleRawMaterialChange(idx, "description", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.01"
+                          style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
+                          placeholder="Meters (m)"
+                          value={rm.meter !== undefined ? rm.meter : ""}
+                          onChange={(e) => handleRawMaterialChange(idx, "meter", e.target.value)}
+                          onWheel={(e) => e.target.blur()}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.01"
+                          style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
+                          placeholder="Sq. Ft"
+                          value={rm.sqFt !== undefined ? rm.sqFt : ""}
+                          onChange={(e) => handleRawMaterialChange(idx, "sqFt", e.target.value)}
+                          onWheel={(e) => e.target.blur()}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          min="1"
+                          style={{ width: "100%", minWidth: 65, fontSize: 12, padding: "5px 6px", textAlign: "center" }}
+                          placeholder="Qty"
+                          value={rm.quantity !== undefined ? rm.quantity : 1}
+                          onChange={(e) => handleRawMaterialChange(idx, "quantity", e.target.value)}
+                          onWheel={(e) => e.target.blur()}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.01"
+                          style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
+                          placeholder="Rate ₹"
+                          value={rm.rate !== undefined ? rm.rate : ""}
+                          onChange={(e) => handleRawMaterialChange(idx, "rate", e.target.value)}
+                          onWheel={(e) => e.target.blur()}
+                        />
+                      </td>
+                      <td style={{ textAlign: "right", fontWeight: 700, color: "#103567", fontSize: 13 }}>
+                        ₹{Number(rm.total || 0).toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                      </td>
+                      <td style={{ textAlign: "center" }}>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ color: "var(--red)", padding: "2px 6px", fontSize: 11 }}
+                          onClick={() => handleRemoveRawMaterial(idx)}
+                        >
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={9} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
+                      No raw materials added yet. Click <b>"＋ Add Raw Material"</b> above if this quotation includes separate profile raw materials.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+              <tfoot>
+                <tr style={{ background: "#f8fafc", fontWeight: 700, borderTop: "2px solid #cbd5e1" }}>
+                  <td colSpan={3} style={{ textAlign: "right", padding: "10px" }}>
+                    TOTAL RAW MATERIALS:
+                  </td>
+                  <td style={{ padding: "10px", color: "#103567" }}>{totalRawMeters.toFixed(2)} m</td>
+                  <td style={{ padding: "10px", color: "#103567" }}>{totalRawSqFt.toFixed(2)} Sq. Ft</td>
+                  <td style={{ padding: "10px", color: "#103567" }}>{totalRawQty} Qty</td>
+                  <td style={{ padding: "10px", textAlign: "right" }}>SUBTOTAL:</td>
+                  <td style={{ textAlign: "right", padding: "10px", color: "#103567", fontSize: 14 }}>
+                    ₹{rawMaterialSubtotal.toLocaleString("en-IN")}
                   </td>
                   <td></td>
                 </tr>
@@ -755,9 +1131,6 @@ export default function SalesOrders() {
           <p>Fabrication work orders, glass specifications, fulfillment milestones &amp; customer billing.</p>
         </div>
         <div className="actions">
-          <button className="btn" onClick={() => message.info("Exporting sales orders...")}>
-            ⇩ Export
-          </button>
           <button className="btn primary" onClick={handleOpenCreate}>
             ＋ Create sales order
           </button>

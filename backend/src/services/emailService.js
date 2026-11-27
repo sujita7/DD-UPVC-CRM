@@ -132,10 +132,16 @@ export async function sendQuotationEmail({ emailTo, quotation, customer }) {
 
     const taxableSubtotal = Math.max(0, grossSubtotal - discountAmt);
 
+    const qGstPercent =
+      quotation.taxPercentage !== undefined && quotation.taxPercentage !== null && quotation.taxPercentage !== ""
+        ? Number(quotation.taxPercentage)
+        : taxableSubtotal > 0 && quotation.taxAmount !== undefined && quotation.taxAmount !== null && quotation.taxAmount !== ""
+        ? Math.round((Number(quotation.taxAmount) / taxableSubtotal) * 1000) / 10
+        : 18;
     const taxAmount =
       quotation.taxAmount !== undefined && quotation.taxAmount !== null && quotation.taxAmount !== ""
         ? Math.round(Number(quotation.taxAmount))
-        : Math.round(taxableSubtotal * 0.18);
+        : Math.round((taxableSubtotal * qGstPercent) / 100);
 
     const grandTotal =
       quotation.totalAmount !== undefined && quotation.totalAmount !== null && quotation.totalAmount !== ""
@@ -169,7 +175,17 @@ export async function sendQuotationEmail({ emailTo, quotation, customer }) {
 
     // Dynamic Company Header & Details
     const companyTitle = companySettings?.companyLegalName || quotation.companyName || companySettings?.displayName || "DD UPVC WINDOWS SYSTEM";
-    const companyAddress = companySettings?.address || quotation.companyAddress || "Kudri (Medical College Road), Shahdol, M.P.";
+    const rawCompanyAddr = (companySettings?.address || quotation.companyAddress || "Kudri (Medical College Road), Shahdol, M.P.").trim();
+    const compCity = (companySettings?.city || "").trim();
+    const compState = (companySettings?.state || "").trim();
+    const companyAddrParts = [rawCompanyAddr];
+    if (compCity && !rawCompanyAddr.toLowerCase().includes(compCity.toLowerCase())) {
+      companyAddrParts.push(compCity);
+    }
+    if (compState && !rawCompanyAddr.toLowerCase().includes(compState.toLowerCase())) {
+      companyAddrParts.push(compState);
+    }
+    const companyAddress = companyAddrParts.filter(Boolean).join(", ");
     const companyPhone = companySettings?.phone || quotation.companyPhone || "+91 9826414729";
     const companyGstin = companySettings?.gstin || (quotation.companyGstin && quotation.companyGstin !== "23EVFPG6600A1ZB" ? quotation.companyGstin : "") || quotation.companyGstin || "";
 
@@ -481,7 +497,7 @@ export async function sendQuotationEmail({ emailTo, quotation, customer }) {
                 <td style="padding: 4px 6px; text-align: right; font-weight: 600;">₹${taxableSubtotal.toLocaleString("en-IN")}</td>
               </tr>
               <tr>
-                <td style="padding: 4px 6px; color: #64748b;">GST (18%):</td>
+                <td style="padding: 4px 6px; color: #64748b;">GST (${qGstPercent}%):</td>
                 <td style="padding: 4px 6px; text-align: right; font-weight: 600;">₹${taxAmount.toLocaleString("en-IN")}</td>
               </tr>
               <tr style="background: #103567; color: #ffffff;">
@@ -529,6 +545,362 @@ export async function sendQuotationEmail({ emailTo, quotation, customer }) {
     return { sent: true, messageId: info.messageId };
   } catch (err) {
     console.error("❌ Failed to send quotation email:", err.message);
+    return { sent: false, error: err.message };
+  }
+}
+
+export async function sendInvoiceEmail({ emailTo, invoice, customer }) {
+  try {
+    const mailer = getTransporter();
+    const user = process.env.SMTP_USER || env.smtpUser;
+    if (!mailer || !user) {
+      console.warn("⚠️ SMTP credentials not configured in .env (SMTP_USER / SMTP_PASS). Email not dispatched.");
+      return { sent: false, reason: "SMTP_NOT_CONFIGURED" };
+    }
+
+    const docTypeLabel =
+      invoice.invoiceType === "proforma"
+        ? "Proforma Invoice"
+        : invoice.invoiceType === "tax-invoice"
+        ? "Tax Invoice"
+        : "Invoice";
+
+    const docNumber = invoice.invoiceNumber || "INV-DOC";
+    const docDate = invoice.invoiceDate ? new Date(invoice.invoiceDate).toLocaleDateString("en-IN") : new Date().toLocaleDateString("en-IN");
+    const dueDate = invoice.dueDate ? new Date(invoice.dueDate).toLocaleDateString("en-IN") : "";
+
+    const rawItems = Array.isArray(invoice.lineItems) && invoice.lineItems.length > 0
+      ? invoice.lineItems
+      : Array.isArray(invoice.items) && invoice.items.length > 0
+      ? invoice.items
+      : [];
+
+    let rawMaterials = Array.isArray(invoice.rawMaterials)
+      ? invoice.rawMaterials
+      : typeof invoice.rawMaterials === "string"
+      ? (() => {
+          try {
+            return JSON.parse(invoice.rawMaterials) || [];
+          } catch (e) {
+            return [];
+          }
+        })()
+      : [];
+
+    const validWindowItems = rawItems.filter((it) => {
+      const hasName = Boolean((it.description && it.description.trim() && it.description !== "Custom Window") || (it.windowType && it.windowType.trim()));
+      const hasDims = (Number(it.width) > 0 && Number(it.height) > 0) || Number(it.sqFt) > 0;
+      const hasCost = Number(it.total || it.amount || it.unitPrice || it.rate) > 0;
+      return hasName || (hasDims && hasCost);
+    });
+
+    const validRawMaterials = rawMaterials.filter((rm) => {
+      const hasDesc = Boolean(rm.description && rm.description.trim());
+      const hasMeter = Number(rm.meter) > 0 || Number(rm.sqFt) > 0;
+      const hasCost = Number(rm.total || rm.rate || rm.unitPrice) > 0;
+      return hasDesc || hasMeter || hasCost;
+    });
+
+    const windowSubtotal = Math.round(
+      validWindowItems.reduce((acc, it) => acc + (Number(it.total || (Number(it.unitPrice || it.rate || 0) * (Number(it.quantity) || 1))) || 0), 0)
+    );
+    const rawSubtotal = Math.round(
+      validRawMaterials.reduce((acc, rm) => acc + (Number(rm.total || (Number(rm.rate || rm.unitPrice || 0) * (Number(rm.quantity) || 1))) || 0), 0)
+    );
+    const grossSubtotal = windowSubtotal + rawSubtotal;
+
+    const discountPercent = Math.min(
+      100,
+      Math.max(0, Number(invoice.discountPercentage !== undefined && invoice.discountPercentage !== null ? invoice.discountPercentage : invoice.discountValue || 0))
+    );
+    const discountAmt = Math.round(
+      invoice.discountAmount !== undefined && invoice.discountAmount !== null ? Number(invoice.discountAmount) : (grossSubtotal * discountPercent) / 100
+    );
+    const taxableSubtotal = Math.max(0, grossSubtotal - discountAmt);
+    const invGstPercent =
+      invoice.taxPercentage !== undefined && invoice.taxPercentage !== null && invoice.taxPercentage !== ""
+        ? Number(invoice.taxPercentage)
+        : taxableSubtotal > 0 && invoice.taxAmount !== undefined && invoice.taxAmount !== null
+        ? Math.round((Number(invoice.taxAmount) / taxableSubtotal) * 1000) / 10
+        : 18;
+    const taxAmount = invoice.taxAmount !== undefined && invoice.taxAmount !== null ? Math.round(Number(invoice.taxAmount)) : Math.round((taxableSubtotal * invGstPercent) / 100);
+    const grandTotal = invoice.totalAmount !== undefined && invoice.totalAmount !== null ? Math.round(Number(invoice.totalAmount)) : taxableSubtotal + taxAmount;
+    const totalSqFt = validWindowItems.reduce((acc, it) => acc + (Number(it.sqFt) || 0) * (Number(it.quantity) || 1), 0);
+
+    const clientName = customer?.name || customer?.companyName || "Valued Client";
+    const clientPhone = customer?.phone || "";
+    const clientEmail = customer?.email || emailTo || "";
+    const clientGst = customer?.gstNumber || "";
+    const clientAddress = extractAddressString(customer?.billingAddress?.street || customer?.billingAddress || customer?.address || "");
+
+    const settings = (await CompanySettings.findOne().lean()) || {};
+    const defaultSettingsBank = settings.bankDetails || {
+      bankName: "STATE BANK OF INDIA",
+      accountHolder: "DD UPVC WINDOW SYSTEMS",
+      accountNumber: "44250720832",
+      ifscCode: "SBIN0061553",
+      branch: "Medical College Shahdol M.P.",
+    };
+    const bank = invoice.bankDetails && invoice.bankDetails.bankName ? invoice.bankDetails : defaultSettingsBank;
+    const bankName = bank.bankName || defaultSettingsBank.bankName;
+    const acHolder = bank.accountHolder || bank.acHolder || defaultSettingsBank.accountHolder;
+    const acNumber = bank.accountNumber || bank.acNumber || bank.accountNo || defaultSettingsBank.accountNumber;
+    const ifscCode = bank.ifscCode || bank.ifsc || defaultSettingsBank.ifscCode;
+    const branch = bank.branch || defaultSettingsBank.branch;
+
+    const rawTerms = invoice.paymentTerms || invoice.termsAndConditions || "";
+    const termsList = rawTerms
+      ? rawTerms.split("\n").map((t) => t.replace(/^\d+[\.\)]\s*/, "").trim()).filter(Boolean)
+      : [
+          "Installation work will be carried out on FOR basis as per finalized scope.",
+          "Total project duration shall be 25 to 35 working days, starting after advance payment.",
+          "50% advance, 30% after dispatch (before unloading), and 20% after installation is mandatory.",
+          "All payments must be cleared as per schedule to ensure smooth and timely execution.",
+        ];
+
+    const html = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <title>${docTypeLabel} - ${docNumber}</title>
+    </head>
+    <body style="font-family: Arial, sans-serif; margin: 0; padding: 20px; background-color: #f1f5f9; color: #1e293b;">
+      <div style="max-width: 780px; margin: 0 auto; background: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); border: 1px solid #e2e8f0;">
+        <div style="background: #103567; color: #ffffff; padding: 24px; text-align: center;">
+          <h1 style="margin: 0; font-size: 24px; font-weight: 800; letter-spacing: 0.5px;">DD UPVC WINDOW SYSTEMS</h1>
+          <p style="margin: 4px 0 0; font-size: 13px; opacity: 0.9;">Authorised Fabricator of Prominance uPVC Window & Door Systems</p>
+          <div style="display: inline-block; background: #38bdf8; color: #0f172a; font-weight: bold; font-size: 13px; padding: 4px 14px; border-radius: 20px; margin-top: 10px; text-transform: uppercase;">
+            ${docTypeLabel}: ${docNumber}
+          </div>
+        </div>
+
+        <div style="padding: 24px;">
+          <div style="display: table; width: 100%; margin-bottom: 20px;">
+            <div style="display: table-cell; width: 50%; vertical-align: top; padding-right: 15px;">
+              <h3 style="margin: 0 0 6px; font-size: 13px; color: #103567; text-transform: uppercase; border-bottom: 2px solid #e2e8f0; padding-bottom: 4px;">Billed To:</h3>
+              <p style="margin: 2px 0; font-size: 13px; font-weight: bold; color: #0f172a;">${clientName}</p>
+              ${clientAddress ? `<p style="margin: 2px 0; font-size: 12px; color: #475569;">${clientAddress}</p>` : ""}
+              ${clientPhone ? `<p style="margin: 2px 0; font-size: 12px; color: #475569;">Phone: ${clientPhone}</p>` : ""}
+              ${clientEmail ? `<p style="margin: 2px 0; font-size: 12px; color: #475569;">Email: ${clientEmail}</p>` : ""}
+              ${clientGst ? `<p style="margin: 2px 0; font-size: 12px; color: #475569;">GSTIN: <b>${clientGst}</b></p>` : ""}
+            </div>
+            <div style="display: table-cell; width: 50%; vertical-align: top; padding-left: 15px;">
+              <h3 style="margin: 0 0 6px; font-size: 13px; color: #103567; text-transform: uppercase; border-bottom: 2px solid #e2e8f0; padding-bottom: 4px;">Document Details:</h3>
+              <p style="margin: 2px 0; font-size: 12px; color: #475569;">Doc Number: <b style="color: #0f172a;">${docNumber}</b></p>
+              <p style="margin: 2px 0; font-size: 12px; color: #475569;">Issue Date: <b>${docDate}</b></p>
+              ${dueDate ? `<p style="margin: 2px 0; font-size: 12px; color: #475569;">Due / Valid Date: <b>${dueDate}</b></p>` : ""}
+              <p style="margin: 2px 0; font-size: 12px; color: #475569;">Total Fabrication Area: <b style="color: #103567;">${totalSqFt.toFixed(2)} Sq. Ft</b></p>
+            </div>
+          </div>
+
+          ${
+            validWindowItems.length > 0
+              ? `
+          <h3 style="margin: 16px 0 8px; font-size: 13px; color: #103567; text-transform: uppercase;">Window & Door Measurement Details</h3>
+          <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 12px;">
+            <thead>
+              <tr style="background: #f8fafc; border-top: 1px solid #cbd5e1; border-bottom: 2px solid #cbd5e1; text-align: left;">
+                <th style="padding: 6px 8px; width: 30px;">#</th>
+                <th style="padding: 6px 8px;">Description / Window Design</th>
+                <th style="padding: 6px 8px; text-align: center;">Width (mm)</th>
+                <th style="padding: 6px 8px; text-align: center;">Height (mm)</th>
+                <th style="padding: 6px 8px; text-align: center;">Sq. Ft</th>
+                <th style="padding: 6px 8px; text-align: center;">Qty</th>
+                <th style="padding: 6px 8px; text-align: right;">Rate (₹)</th>
+                <th style="padding: 6px 8px; text-align: right;">Amount (₹)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${validWindowItems
+                .map((it, idx) => {
+                  const itQty = Number(it.quantity) || 1;
+                  const itRate = Number(it.rate || it.unitPrice || 0);
+                  const itTotal = Number(it.total || it.amount || (it.sqFt > 0 ? it.sqFt * itRate * itQty : itRate * itQty));
+                  return `
+                <tr style="border-bottom: 1px solid #e2e8f0;">
+                  <td style="padding: 6px 8px; text-align: center;">${idx + 1}</td>
+                  <td style="padding: 6px 8px; font-weight: 600;">${it.windowType || it.description || "Window Unit"}</td>
+                  <td style="padding: 6px 8px; text-align: center;">${it.width || "-"}</td>
+                  <td style="padding: 6px 8px; text-align: center;">${it.height || "-"}</td>
+                  <td style="padding: 6px 8px; text-align: center;">${Number(it.sqFt || 0).toFixed(2)}</td>
+                  <td style="padding: 6px 8px; text-align: center;">${itQty}</td>
+                  <td style="padding: 6px 8px; text-align: right;">₹${itRate.toLocaleString("en-IN")}</td>
+                  <td style="padding: 6px 8px; text-align: right; font-weight: bold; color: #103567;">₹${itTotal.toLocaleString("en-IN")}</td>
+                </tr>`;
+                })
+                .join("")}
+            </tbody>
+          </table>
+          `
+              : ""
+          }
+
+          ${
+            validRawMaterials.length > 0
+              ? `
+          <h3 style="margin: 16px 0 8px; font-size: 13px; color: #103567; text-transform: uppercase;">Raw Materials & Profiles Grid</h3>
+          <table style="width: 100%; border-collapse: collapse; margin-bottom: 16px; font-size: 12px;">
+            <thead>
+              <tr style="background: #f8fafc; border-top: 1px solid #cbd5e1; border-bottom: 2px solid #cbd5e1; text-align: left;">
+                <th style="padding: 6px 8px; width: 30px;">#</th>
+                <th style="padding: 6px 8px;">Raw Material / Profile</th>
+                <th style="padding: 6px 8px; text-align: center;">Meters (m)</th>
+                <th style="padding: 6px 8px; text-align: center;">Sq. Ft</th>
+                <th style="padding: 6px 8px; text-align: center;">Qty</th>
+                <th style="padding: 6px 8px; text-align: right;">Rate (₹)</th>
+                <th style="padding: 6px 8px; text-align: right;">Amount (₹)</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${validRawMaterials
+                .map((rm, idx) => {
+                  const rmQty = Number(rm.quantity) || 1;
+                  const rmRate = Number(rm.rate || rm.unitPrice || 0);
+                  const rmTotal = Number(rm.total || (rm.meter > 0 ? rm.meter * rmRate * rmQty : rmRate * rmQty));
+                  return `
+                <tr style="border-bottom: 1px solid #e2e8f0;">
+                  <td style="padding: 6px 8px; text-align: center;">${idx + 1}</td>
+                  <td style="padding: 6px 8px; font-weight: 600;">${rm.description || "Profile Item"}</td>
+                  <td style="padding: 6px 8px; text-align: center;">${Number(rm.meter || 0).toFixed(2)}m</td>
+                  <td style="padding: 6px 8px; text-align: center;">${Number(rm.sqFt || 0).toFixed(2)}</td>
+                  <td style="padding: 6px 8px; text-align: center;">${rmQty}</td>
+                  <td style="padding: 6px 8px; text-align: right;">₹${rmRate.toLocaleString("en-IN")}</td>
+                  <td style="padding: 6px 8px; text-align: right; font-weight: bold; color: #103567;">₹${rmTotal.toLocaleString("en-IN")}</td>
+                </tr>`;
+                })
+                .join("")}
+            </tbody>
+          </table>
+          `
+              : ""
+          }
+
+          <!-- Financial Calculation Box -->
+          <div style="float: right; width: 320px; margin-bottom: 20px;">
+            <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+              ${
+                validWindowItems.length > 0 && validRawMaterials.length > 0
+                  ? `
+              <tr>
+                <td style="padding: 4px 6px; color: #64748b;">Windows Subtotal:</td>
+                <td style="padding: 4px 6px; text-align: right; font-weight: 600;">₹${windowSubtotal.toLocaleString("en-IN")}</td>
+              </tr>
+              <tr>
+                <td style="padding: 4px 6px; color: #64748b;">Raw Materials Subtotal:</td>
+                <td style="padding: 4px 6px; text-align: right; font-weight: 600;">₹${rawSubtotal.toLocaleString("en-IN")}</td>
+              </tr>
+              `
+                  : ""
+              }
+              <tr>
+                <td style="padding: 4px 6px; color: #64748b;">Gross Subtotal:</td>
+                <td style="padding: 4px 6px; text-align: right; font-weight: 600;">₹${grossSubtotal.toLocaleString("en-IN")}</td>
+              </tr>
+              ${
+                discountAmt > 0
+                  ? `
+              <tr>
+                <td style="padding: 4px 6px; color: #dc2626;">Discount (${discountPercent}%):</td>
+                <td style="padding: 4px 6px; text-align: right; font-weight: 600; color: #dc2626;">- ₹${discountAmt.toLocaleString("en-IN")}</td>
+              </tr>
+              `
+                  : ""
+              }
+              <tr>
+                <td style="padding: 4px 6px; color: #64748b;">Taxable Subtotal:</td>
+                <td style="padding: 4px 6px; text-align: right; font-weight: 600;">₹${taxableSubtotal.toLocaleString("en-IN")}</td>
+              </tr>
+              <tr>
+                <td style="padding: 4px 6px; color: #64748b;">GST (${invGstPercent}%):</td>
+                <td style="padding: 4px 6px; text-align: right; font-weight: 600;">₹${taxAmount.toLocaleString("en-IN")}</td>
+              </tr>
+              <tr style="background: #103567; color: #ffffff;">
+                <td style="padding: 8px 10px; font-weight: bold;">GRAND TOTAL:</td>
+                <td style="padding: 8px 10px; text-align: right; font-weight: bold; font-size: 15px;">₹${grandTotal.toLocaleString("en-IN")}</td>
+              </tr>
+            </table>
+          </div>
+          <div style="clear: both;"></div>
+
+          <!-- Bank Details Box -->
+          <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px; margin-top: 18px; margin-bottom: 16px;">
+            <h4 style="margin: 0 0 8px; color: #103567; font-size: 13px; text-transform: uppercase;">Bank Details for Payment:</h4>
+            <p style="margin: 2px 0; font-size: 12px;"><span style="color: #64748b;">Bank Name:</span> <b>${bankName}</b></p>
+            <p style="margin: 2px 0; font-size: 12px;"><span style="color: #64748b;">A/C Holder:</span> <b>${acHolder}</b></p>
+            <p style="margin: 2px 0; font-size: 12px;"><span style="color: #64748b;">Account Number:</span> <b>${acNumber}</b></p>
+            <p style="margin: 2px 0; font-size: 12px;"><span style="color: #64748b;">IFSC Code:</span> <b>${ifscCode}</b></p>
+            <p style="margin: 2px 0; font-size: 12px;"><span style="color: #64748b;">Branch:</span> <b>${branch}</b></p>
+          </div>
+
+          <!-- Terms and Conditions in Email -->
+          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px;">
+            <h4 style="margin: 0 0 8px; color: #103567; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px;">Terms and Conditions:</h4>
+            <ol style="margin: 0; padding-left: 20px; font-size: 12px; color: #334155; line-height: 1.6;">
+              ${termsList.map((t) => `<li style="margin-bottom: 4px;">${t}</li>`).join("")}
+            </ol>
+          </div>
+
+          <div style="margin-top: 24px; text-align: center; color: #103567; font-style: italic; font-weight: 600; font-size: 15px;">
+            Thank You for Your Business…..!!!
+          </div>
+        </div>
+      </div>
+    </body>
+    </html>
+    `;
+
+    const info = await mailer.sendMail({
+      from: `"DD UPVC WINDOWS" <${user}>`,
+      to: emailTo,
+      subject: `${docTypeLabel} ${docNumber} - DD UPVC WINDOWS SYSTEM`,
+      html,
+    });
+
+    console.log(`✉️ ${docTypeLabel} email dispatched to ${emailTo} (MessageId: ${info.messageId})`);
+    return { sent: true, messageId: info.messageId };
+  } catch (err) {
+    console.error("❌ Failed to send invoice/proforma email:", err.message);
+    return { sent: false, error: err.message };
+  }
+}
+
+export async function sendSalaryNotificationEmail({ emailTo, subject, messageText, employeeName }) {
+  try {
+    const mailer = getTransporter();
+    const user = process.env.SMTP_USER || env.smtpUser;
+    if (!mailer || !user) {
+      console.warn("⚠️ SMTP credentials not configured in .env (SMTP_USER / SMTP_PASS). Email not dispatched.");
+      return { sent: false, reason: "SMTP_NOT_CONFIGURED" };
+    }
+
+    const escapedMsg = String(messageText || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/\n/g, "<br/>");
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px; color: #1e293b;">
+        <h2 style="margin: 0 0 12px; color: #0a6ed1; font-size: 18px;">DD UPVC WINDOWS</h2>
+        <p style="font-size: 14px; line-height: 1.6; margin: 0 0 16px;">${escapedMsg}</p>
+        <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 16px 0;" />
+        <p style="font-size: 12px; color: #64748b; margin: 0;">Regards,<br/>Accounts Department — DD UPVC WINDOWS</p>
+      </div>
+    `;
+
+    const info = await mailer.sendMail({
+      from: `"DD UPVC WINDOWS" <${user}>`,
+      to: emailTo,
+      subject: subject || "Salary payment confirmation",
+      text: messageText,
+      html,
+    });
+
+    console.log(`✉️ Salary notification email dispatched to ${employeeName || emailTo} <${emailTo}> (MessageId: ${info.messageId})`);
+    return { sent: true, messageId: info.messageId };
+  } catch (err) {
+    console.error("❌ Failed to send salary notification email:", err.message);
     return { sent: false, error: err.message };
   }
 }

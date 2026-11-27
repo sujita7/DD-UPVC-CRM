@@ -273,6 +273,8 @@ export default function Attendance() {
       rawStatus: existing?.status || defaultStatus,
       checkIn,
       checkOut,
+      checkInTime: existing?.checkIn ? dayjs(existing.checkIn).format("HH:mm") : existing?.checkInTime || "09:00",
+      checkOutTime: existing?.checkOut ? dayjs(existing.checkOut).format("HH:mm") : existing?.checkOutTime || "18:00",
       overtimeHours: existing?.overtimeHours || 0,
       adminNotes: existing?.notes || existing?.adminNotes || "",
       recordId: existing?._id,
@@ -298,8 +300,8 @@ export default function Attendance() {
         employeeQuery: row.name || row.employeeCode,
         attendanceDate: selectedDate,
         dayStatus: row.status || "Present",
-        manualCheckInTime: row.checkIn !== "—" ? row.checkIn : "09:00",
-        manualCheckOutTime: row.checkOut !== "—" ? row.checkOut : "18:00",
+        manualCheckInTime: row.checkInTime || "09:00",
+        manualCheckOutTime: row.checkOutTime || "18:00",
         overtimeHours: row.overtimeHours || 0,
         adminNotes: row.adminNotes || "",
       });
@@ -322,6 +324,8 @@ export default function Attendance() {
     try {
       const emp = employees.find(
         (e) =>
+          (e._id && e._id === modalForm.employeeQuery) ||
+          (e.id && e.id === modalForm.employeeQuery) ||
           `${e.firstName || ""} ${e.lastName || ""}`.trim() === modalForm.employeeQuery ||
           e.name === modalForm.employeeQuery ||
           e.employeeId === modalForm.employeeQuery
@@ -335,7 +339,7 @@ export default function Attendance() {
       const statusFormatted = modalForm.dayStatus.toLowerCase().replace(/\s+/g, "-");
 
       const payload = {
-        employee: emp._id,
+        employee: emp._id || emp.id,
         employeeId: emp.employeeId,
         date: modalForm.attendanceDate,
         status: statusFormatted,
@@ -356,17 +360,19 @@ export default function Attendance() {
       setModalOpen(false);
       loadAttendance();
     } catch (err) {
-      message.error(err.response?.data?.message || "Failed to save attendance.");
+      console.error("Save modal error:", err);
+      message.error(err.response?.data?.message || err.message || "Failed to save attendance.");
     }
   };
 
   // Bulk Save Single Row
   const handleSaveSingleRow = async (emp) => {
-    setSavingRowId(emp._id);
-    const row = bulkRoster[emp._id] || {};
+    const empId = emp._id || emp.id;
+    setSavingRowId(empId);
+    const row = bulkRoster[empId] || bulkRoster[emp._id] || bulkRoster[emp.id] || {};
     try {
       const payload = {
-        employee: emp._id,
+        employee: empId,
         employeeId: emp.employeeId,
         date: selectedDate,
         status: row.status || "present",
@@ -384,7 +390,8 @@ export default function Attendance() {
       message.success(`Saved attendance for ${emp.firstName || emp.name}`);
       await loadAttendance();
     } catch (err) {
-      message.error(err.response?.data?.message || "Failed to save entry");
+      console.error("Save single row error:", err);
+      message.error(err.response?.data?.message || err.message || "Failed to save entry");
     } finally {
       setSavingRowId(null);
     }

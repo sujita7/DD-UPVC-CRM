@@ -16,19 +16,17 @@ router.get("/api/attendance", requireAuth, async (req, res, next) => {
 
     // Date filtering
     if (startDate && endDate) {
-      const s = new Date(startDate);
-      s.setHours(0, 0, 0, 0);
-      const e = new Date(endDate);
-      e.setHours(23, 59, 59, 999);
+      const [sy, sm, sd] = startDate.slice(0, 10).split("-").map(Number);
+      const [ey, em, ed] = endDate.slice(0, 10).split("-").map(Number);
+      const s = new Date(sy, sm - 1, sd, 0, 0, 0, 0);
+      const e = new Date(ey, em - 1, ed, 23, 59, 59, 999);
       filter.date = { $gte: s, $lte: e };
     } else if (date) {
-      const d = new Date(date);
-      d.setHours(0, 0, 0, 0);
-      const next = new Date(d);
-      next.setDate(next.getDate() + 1);
-      filter.date = { $gte: d, $lt: next };
+      const [dy, dm, dd] = date.slice(0, 10).split("-").map(Number);
+      const d = new Date(dy, dm - 1, dd, 0, 0, 0, 0);
+      filter.date = d;
     } else if (month && year) {
-      const start = new Date(Number(year), Number(month) - 1, 1);
+      const start = new Date(Number(year), Number(month) - 1, 1, 0, 0, 0, 0);
       const end = new Date(Number(year), Number(month), 0, 23, 59, 59, 999);
       filter.date = { $gte: start, $lte: end };
     }
@@ -109,18 +107,19 @@ router.post("/api/attendance", requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: "VALIDATION_ERROR", message: "Employee, date, and status are required." });
     }
 
-    // Try finding employee by _id or by employeeId string
-    let emp = null;
-    if (empId.match(/^[0-9a-fA-F]{24}$/)) {
-      emp = await Employee.findById(empId).lean();
-    }
+    // Try finding employee by id, _id or by employeeId string
+    let emp = await Employee.findById(empId).lean();
     if (!emp) {
       emp = await Employee.findOne({ employeeId: empId }).lean();
     }
+    if (!emp) {
+      emp = await Employee.findOne({ id: empId }).lean();
+    }
     if (!emp) return res.status(404).json({ error: "NOT_FOUND", message: "Employee not found." });
 
-    const recordDate = new Date(date);
-    recordDate.setHours(0, 0, 0, 0);
+    const rawDateStr = date ? (typeof date === "string" ? date.slice(0, 10) : new Date(date).toISOString().slice(0, 10)) : new Date().toISOString().slice(0, 10);
+    const [y, m, d] = rawDateStr.split("-").map(Number);
+    const recordDate = new Date(y, m - 1, d, 0, 0, 0, 0);
 
     // Map UI day status to standardized internal status if needed
     const statusMap = {
@@ -134,13 +133,27 @@ router.post("/api/attendance", requireAuth, async (req, res, next) => {
     };
     const normalizedStatus = statusMap[status] || status.toLowerCase().replace(/\s+/g, "-");
 
+    let parsedCheckIn = checkIn ? new Date(checkIn) : undefined;
+    if (!parsedCheckIn && (req.body?.checkInTime || rest?.checkInTime)) {
+      const t = req.body?.checkInTime || rest?.checkInTime;
+      const [hh, mm] = t.split(":").map(Number);
+      parsedCheckIn = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
+    }
+
+    let parsedCheckOut = checkOut ? new Date(checkOut) : undefined;
+    if (!parsedCheckOut && (req.body?.checkOutTime || rest?.checkOutTime)) {
+      const t = req.body?.checkOutTime || rest?.checkOutTime;
+      const [hh, mm] = t.split(":").map(Number);
+      parsedCheckOut = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
+    }
+
     const attendanceData = {
-      employee: emp._id,
+      employee: emp.id || emp._id,
       employeeId: emp.employeeId,
       date: recordDate,
       status: normalizedStatus,
-      checkIn: checkIn ? new Date(checkIn) : undefined,
-      checkOut: checkOut ? new Date(checkOut) : undefined,
+      checkIn: parsedCheckIn && !isNaN(parsedCheckIn.getTime()) ? parsedCheckIn : undefined,
+      checkOut: parsedCheckOut && !isNaN(parsedCheckOut.getTime()) ? parsedCheckOut : undefined,
       overtimeHours: Number(overtimeHours) || 0,
       overtimePayRate: Number(overtimePayRate) || 15,
       notes: notes || adminNotes || "",
@@ -149,7 +162,7 @@ router.post("/api/attendance", requireAuth, async (req, res, next) => {
     };
 
     const attendance = await Attendance.findOneAndUpdate(
-      { employee: emp._id, date: recordDate },
+      { employee: emp.id || emp._id, date: recordDate },
       { $set: attendanceData },
       { upsert: true, new: true, runValidators: true }
     );
@@ -166,7 +179,7 @@ router.put("/api/attendance/:id", requireAuth, async (req, res, next) => {
     const record = await Attendance.findById(req.params.id);
     if (!record) return res.status(404).json({ error: "NOT_FOUND", message: "Attendance record not found." });
 
-    const { checkIn, checkOut, status, notes, overtimeHours, workLocation, leaveType, leaveReason } = req.body || {};
+    const { checkIn, checkOut, checkInTime, checkOutTime, date, status, notes, overtimeHours, workLocation, leaveType, leaveReason } = req.body || {};
 
     if (status) {
       const statusMap = {
@@ -185,8 +198,25 @@ router.put("/api/attendance/:id", requireAuth, async (req, res, next) => {
     if (workLocation) record.workLocation = workLocation;
     if (leaveType) record.leaveType = leaveType;
     if (leaveReason !== undefined) record.leaveReason = leaveReason;
-    if (checkIn !== undefined) record.checkIn = checkIn ? new Date(checkIn) : undefined;
-    if (checkOut !== undefined) record.checkOut = checkOut ? new Date(checkOut) : undefined;
+
+    const baseDateStr = date
+      ? (typeof date === "string" ? date.slice(0, 10) : new Date(date).toISOString().slice(0, 10))
+      : (record.date ? (typeof record.date === "string" ? record.date.slice(0, 10) : new Date(record.date).toLocaleDateString("en-CA")) : new Date().toLocaleDateString("en-CA"));
+    const [y, m, d] = baseDateStr.split("-").map(Number);
+
+    if (checkIn !== undefined) {
+      record.checkIn = checkIn ? new Date(checkIn) : undefined;
+    } else if (checkInTime) {
+      const [hh, mm] = checkInTime.split(":").map(Number);
+      record.checkIn = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
+    }
+
+    if (checkOut !== undefined) {
+      record.checkOut = checkOut ? new Date(checkOut) : undefined;
+    } else if (checkOutTime) {
+      const [hh, mm] = checkOutTime.split(":").map(Number);
+      record.checkOut = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
+    }
 
     await record.save();
     return res.json({ ok: true, attendance: record });
@@ -215,30 +245,61 @@ router.post("/api/attendance/bulk", requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: "VALIDATION_ERROR", message: "Date and records array are required." });
     }
 
-    const recordDate = new Date(date);
-    recordDate.setHours(0, 0, 0, 0);
+    const rawDateStr = typeof date === "string" ? date.slice(0, 10) : new Date(date).toISOString().slice(0, 10);
+    const [y, m, d] = rawDateStr.split("-").map(Number);
+    const recordDate = new Date(y, m - 1, d, 0, 0, 0, 0);
 
     const results = { created: 0, updated: 0, errors: [] };
 
     for (const record of items) {
       try {
         const empId = record.employee || record.employeeId;
-        const emp = await Employee.findById(empId).select("employeeId").lean();
+        let emp = await Employee.findById(empId).select("employeeId").lean();
+        if (!emp) {
+          emp = await Employee.findOne({ employeeId: empId }).select("employeeId").lean();
+        }
+        if (!emp) {
+          emp = await Employee.findOne({ id: empId }).select("employeeId").lean();
+        }
         if (!emp) { results.errors.push({ employee: empId, error: "Employee not found" }); continue; }
 
+        const statusMap = {
+          "Present": "present",
+          "Absent": "absent",
+          "Half day": "half-day",
+          "Paid leave": "paid-leave",
+          "Unpaid leave": "unpaid-leave",
+          "Week off": "week-off",
+          "Public holiday": "holiday",
+        };
+        const rawStatus = record.status || "present";
+        const normalizedStatus = statusMap[rawStatus] || rawStatus.toLowerCase().replace(/\s+/g, "-");
+
+        let parsedIn = record.checkIn ? new Date(record.checkIn) : undefined;
+        if (!parsedIn && record.checkInTime) {
+          const [hh, mm] = record.checkInTime.split(":").map(Number);
+          parsedIn = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
+        }
+
+        let parsedOut = record.checkOut ? new Date(record.checkOut) : undefined;
+        if (!parsedOut && record.checkOutTime) {
+          const [hh, mm] = record.checkOutTime.split(":").map(Number);
+          parsedOut = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
+        }
+
         await Attendance.findOneAndUpdate(
-          { employee: empId, date: recordDate },
+          { employee: emp.id || emp._id, date: recordDate },
           {
             $set: {
-              employee: empId,
+              employee: emp.id || emp._id,
               employeeId: emp.employeeId,
               date: recordDate,
-              status: record.status || "present",
-              checkIn: record.checkIn ? new Date(record.checkIn) : undefined,
-              checkOut: record.checkOut ? new Date(record.checkOut) : undefined,
+              status: normalizedStatus,
+              checkIn: parsedIn && !isNaN(parsedIn.getTime()) ? parsedIn : undefined,
+              checkOut: parsedOut && !isNaN(parsedOut.getTime()) ? parsedOut : undefined,
               overtimeHours: Number(record.overtimeHours) || 0,
               markedBy: req.admin._id,
-              notes: record.notes,
+              notes: record.notes || "",
             },
           },
           { upsert: true, new: true, runValidators: true }

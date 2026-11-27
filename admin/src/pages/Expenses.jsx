@@ -72,9 +72,46 @@ export default function Expenses() {
         category: categoryFilter !== "All" ? categoryFilter : undefined,
       });
 
-      setExpenses(res.data?.expenses || []);
+      const loadedExpenses = res.data?.expenses || [];
+      setExpenses(loadedExpenses);
+
+      // Compute client-side today & month totals using local user time as fallback / live check
+      const todayYMD = dayjs().format("YYYY-MM-DD");
+      const thisMonthYM = dayjs().format("YYYY-MM");
+
+      let clientToday = 0;
+      let clientThisMonth = 0;
+      let clientTotal = 0;
+
+      loadedExpenses.forEach((exp) => {
+        const amt = Number(exp.amount) || 0;
+        clientTotal += amt;
+
+        const expYMD = exp.expenseDate ? dayjs(exp.expenseDate).format("YYYY-MM-DD") : "";
+        const createdYMD = exp.createdAt ? dayjs(exp.createdAt).format("YYYY-MM-DD") : "";
+
+        if (expYMD === todayYMD || createdYMD === todayYMD) {
+          clientToday += amt;
+        }
+
+        if (expYMD.startsWith(thisMonthYM) || createdYMD.startsWith(thisMonthYM)) {
+          clientThisMonth += amt;
+        }
+      });
+
       if (res.data?.stats) {
-        setStats(res.data.stats);
+        setStats({
+          ...res.data.stats,
+          todayAmount: Math.max(res.data.stats.todayAmount || 0, clientToday),
+          thisMonthAmount: Math.max(res.data.stats.thisMonthAmount || 0, clientThisMonth),
+        });
+      } else {
+        setStats({
+          totalAmount: clientTotal,
+          thisMonthAmount: clientThisMonth,
+          todayAmount: clientToday,
+          count: loadedExpenses.length,
+        });
       }
     } catch (err) {
       console.error("Failed to fetch expenses:", err);

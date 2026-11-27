@@ -118,9 +118,12 @@ export default function Invoices() {
     paidAmount: 0,
     profileSeries: "INVENTA",
     glassType: "",
+    sash: "",
+    mesh: "",
     hardware: "",
     installationIncluded: true,
     discountPercentage: "",
+    taxPercentage: 18,
     termsAndConditions:
       "1. Goods once sold will not be taken back or exchanged.\n2. Payment strictly as per agreed payment terms.\n3. Warranty valid as per Prominance Profile / DD UPVC manufacturer guidelines.",
     lineItems: [
@@ -284,9 +287,12 @@ export default function Invoices() {
       paidAmount: 0,
       profileSeries: "INVENTA",
       glassType: "",
+      sash: "",
+      mesh: "",
       hardware: "",
       installationIncluded: true,
       discountPercentage: "",
+      taxPercentage: 18,
       termsAndConditions:
         "1. Goods once sold will not be taken back or exchanged.\n2. Payment strictly as per agreed payment terms.\n3. Warranty valid as per Prominance Profile / DD UPVC manufacturer guidelines.",
       lineItems: [
@@ -425,10 +431,13 @@ export default function Invoices() {
       paymentTerms: inv.paymentTerms || "net-30",
       paidAmount: resolvedInitialPaid,
       profileSeries: seriesVal,
-      glassType: inv.glassType || "",
+      glassType: inv.glassType || inv.specifications?.glass || "",
+      sash: inv.specifications?.sash || inv.sash || "",
+      mesh: inv.specifications?.mesh || inv.mesh || "",
       hardware: inv.hardware || "",
       installationIncluded: inv.installationIncluded !== undefined ? inv.installationIncluded : true,
       discountPercentage: inv.discountPercentage !== undefined && inv.discountPercentage !== null ? inv.discountPercentage : inv.discountValue !== undefined ? inv.discountValue : "",
+      taxPercentage: inv.taxPercentage !== undefined && inv.taxPercentage !== null ? inv.taxPercentage : (inv.taxRate !== undefined && inv.taxRate !== null ? inv.taxRate : 18),
       termsAndConditions:
         inv.termsAndConditions ||
         "1. Goods once sold will not be taken back or exchanged.\n2. Payment strictly as per agreed payment terms.\n3. Warranty valid as per Prominance Profile / DD UPVC manufacturer guidelines.",
@@ -683,7 +692,8 @@ export default function Invoices() {
   const discountPercent = Number(form.discountPercentage) || 0;
   const discountAmount = Math.round((grossSubtotal * discountPercent) / 100);
   const taxableSubtotal = Math.max(0, grossSubtotal - discountAmount);
-  const tax = Math.round(taxableSubtotal * 0.18);
+  const gstPercent = form.taxPercentage === "" ? 0 : Math.min(100, Math.max(0, Number(form.taxPercentage) || 0));
+  const tax = Math.round((taxableSubtotal * gstPercent) / 100);
   const totalAmount = taxableSubtotal + tax;
 
   const handleOpenPreviewFromForm = () => {
@@ -717,10 +727,14 @@ export default function Invoices() {
       specifications: {
         series: form.profileSeries || "INVENTA",
         glass: form.glassType || "10 MM CLEAR TUFF GLASS",
+        sash: form.sash || "79MM SLIDING SASH",
+        mesh: form.mesh || "SS MESH 304G NATURAL",
         hardware: form.hardware || "Standard Package",
       },
       profileSeries: form.profileSeries,
       glassType: form.glassType,
+      sash: form.sash,
+      mesh: form.mesh,
       hardware: form.hardware,
       items: validWindowLines.map((it) => ({
         description: it.windowType || "Custom Window",
@@ -738,6 +752,7 @@ export default function Invoices() {
       grossSubtotal,
       discountPercentage: discountPercent,
       discountAmount,
+      taxPercentage: gstPercent,
       taxAmount: tax,
       totalAmount,
       termsAndConditions: form.termsAndConditions,
@@ -811,11 +826,15 @@ export default function Invoices() {
       balanceAmount: resolvedBalanceAmount,
       profileSeries: form.profileSeries,
       glassType: form.glassType,
+      sash: form.sash,
+      mesh: form.mesh,
       hardware: form.hardware,
       installationIncluded: form.installationIncluded,
       specifications: {
         series: form.profileSeries,
         glass: form.glassType,
+        sash: form.sash || "79MM SLIDING SASH",
+        mesh: form.mesh || "SS MESH 304G NATURAL",
         hardware: form.hardware,
       },
       items: validWindowLines.map((it) => ({
@@ -837,6 +856,7 @@ export default function Invoices() {
       grossSubtotal,
       discountPercentage: discountPercent,
       discountAmount,
+      taxPercentage: gstPercent,
       taxAmount: tax,
       totalAmount,
       grandTotal: totalAmount,
@@ -1298,6 +1318,22 @@ export default function Invoices() {
                     value={form.glassType}
                     onChange={(e) => setForm({ ...form, glassType: e.target.value })}
                     placeholder="e.g. 10 MM CLEAR TUFF GLASS"
+                  />
+                </div>
+                <div className="field">
+                  <label>Sash Specification</label>
+                  <input
+                    value={form.sash}
+                    onChange={(e) => setForm({ ...form, sash: e.target.value })}
+                    placeholder="e.g. 79MM SLIDING SASH"
+                  />
+                </div>
+                <div className="field">
+                  <label>Mesh Specification</label>
+                  <input
+                    value={form.mesh}
+                    onChange={(e) => setForm({ ...form, mesh: e.target.value })}
+                    placeholder="e.g. SS MESH 304G NATURAL"
                   />
                 </div>
                 <div className="field">
@@ -1806,6 +1842,7 @@ export default function Invoices() {
                     <label>Amount Already Paid (₹)</label>
                     <input
                       type="number"
+                      onWheel={(e) => e.target.blur()}
                       value={form.paidAmount !== undefined ? form.paidAmount : ""}
                       onChange={(e) => {
                         const val = e.target.value === "" ? "" : Number(e.target.value) || 0;
@@ -1892,6 +1929,7 @@ export default function Invoices() {
                         min="0"
                         max="100"
                         step="0.5"
+                        onWheel={(e) => e.target.blur()}
                         style={{ width: 75, padding: "4px 8px", fontSize: 13, textAlign: "right", borderRadius: 4 }}
                         value={form.discountPercentage !== undefined ? form.discountPercentage : ""}
                         onChange={(e) =>
@@ -1917,9 +1955,43 @@ export default function Invoices() {
                   <span className="muted">Taxable Subtotal:</span>
                   <b>₹{taxableSubtotal.toLocaleString("en-IN")}</b>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 10, fontSize: 13 }}>
-                  <span className="muted">GST (18%):</span>
-                  <b>₹{tax.toLocaleString("en-IN")}</b>
+                <div
+                  style={{
+                    background: "#fff",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 6,
+                    padding: "8px 12px",
+                    marginBottom: 10,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: "#0f172a", margin: 0 }}>
+                      GST %:
+                    </label>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.5"
+                        onWheel={(e) => e.target.blur()}
+                        style={{ width: 75, padding: "4px 8px", fontSize: 13, textAlign: "right", borderRadius: 4 }}
+                        value={form.taxPercentage !== undefined ? form.taxPercentage : 18}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            taxPercentage: e.target.value === "" ? "" : Math.max(0, Math.min(100, Number(e.target.value))),
+                          })
+                        }
+                        placeholder="18"
+                      />
+                      <span style={{ fontWeight: 600, color: "#475569" }}>%</span>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 12 }}>
+                    <span className="muted">GST ({gstPercent}%):</span>
+                    <b>₹{tax.toLocaleString("en-IN")}</b>
+                  </div>
                 </div>
                 <div
                   style={{

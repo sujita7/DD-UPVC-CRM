@@ -154,9 +154,6 @@ export default function Suppliers() {
           <p>Manage supplier rates, purchase orders, material deliveries and trade payables.</p>
         </div>
         <div className="actions">
-          <button className="btn" onClick={() => message.info("Export prepared in connected application.")}>
-            ⇩ Export
-          </button>
           <button className="btn primary" onClick={() => handleOpenModal()}>
             ＋ Add supplier
           </button>
