@@ -882,7 +882,7 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
           position: fixed;
           top: 0; left: 0; right: 0; bottom: 0;
           background: rgba(15, 23, 42, 0.75);
-          z-index: 9999;
+          z-index: 900;
           display: flex;
           justify-content: center;
           align-items: flex-start;

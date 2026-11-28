@@ -929,10 +929,9 @@ export default function Quotations() {
   });
 
   const totalPipeline = quotations.reduce((acc, q) => acc + (Number(q.totalAmount) || 0), 0);
-  const winRate =
-    quotations.length > 0
-      ? Math.round((quotations.filter((q) => q.status === "approved").length / quotations.length) * 100)
-      : 0;
+  const convertedQuotationsCount = quotations.filter(
+    (q) => q.status === "converted" || q.status === "approved"
+  ).length;
 
   // ── IF IN FULL-PAGE FORM MODE (NO MODAL OVERLAY) ─────────────────────────────
   if (viewMode === "form") {
@@ -941,7 +940,7 @@ export default function Quotations() {
         {/* Navigation Breadcrumb & Back Bar */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <div className="crumb" style={{ marginBottom: 0 }}>
-            ARCIOX <span style={{ margin: "0 6px" }}>/</span> QUOTATIONS <span style={{ margin: "0 6px" }}>/</span>{" "}
+            DD UPVC <span style={{ margin: "0 6px" }}>/</span> QUOTATIONS <span style={{ margin: "0 6px" }}>/</span>{" "}
             <b>{editingQuotation ? `EDIT ${editingQuotation.quotationNumber}` : "NEW WINDOW ESTIMATION"}</b>
           </div>
           <button className="btn" onClick={() => setViewMode("list")}>
@@ -1828,7 +1827,7 @@ export default function Quotations() {
   return (
     <>
       <div className="crumb">
-        ARCIOX <span style={{ margin: "0 6px" }}>/</span> QUOTATIONS
+        DD UPVC <span style={{ margin: "0 6px" }}>/</span> QUOTATIONS
       </div>
       <div className="pagehead">
         <div>
@@ -1857,7 +1856,9 @@ export default function Quotations() {
             <span>Win rate</span>
             <span className="staticon">⚡</span>
           </div>
-          <strong style={{ color: "var(--green)" }}>{winRate}%</strong>
+          <strong style={{ color: "var(--green)" }}>
+            {convertedQuotationsCount} / {quotations.length}
+          </strong>
           <span className="trend">Converted to confirmed orders</span>
         </div>
         <div className="card stat">

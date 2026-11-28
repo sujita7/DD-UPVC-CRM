@@ -1,6 +1,62 @@
 import nodemailer from "nodemailer";
 import { env } from "../config/env.js";
 import { CompanySettings } from "../models/index.js";
+import { generateDocumentPdfBuffer, getLogoPath } from "./pdfService.js";
+
+function buildBrandedDocumentEmailHtml({
+  companyTitle = "DD UPVC WINDOWS SYSTEMS",
+  companyAddress = "",
+  companyPhone = "",
+  badgeLabel = "QUOTATION",
+  clientName = "Valued Client",
+  docNumber = "",
+  docDate = "",
+  grandTotal = 0,
+  bodyIntro = "",
+  hasLogo = false,
+}) {
+  return `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8" />
+    </head>
+    <body style="font-family: Arial, sans-serif; color: #1e293b; background-color: #f8fafc; margin: 0; padding: 20px;">
+      <div style="max-width: 640px; margin: 0 auto; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden;">
+        <!-- Blue Header Div -->
+        <div style="background: #103567; color: #ffffff; padding: 20px 24px; text-align: center;">
+          ${hasLogo ? `<img src="cid:ddupvc-logo" alt="DD UPVC Logo" style="width: 56px; height: 56px; object-fit: contain; border-radius: 6px; background: #ffffff; padding: 3px; margin-bottom: 10px;" />` : ""}
+          <h1 style="margin: 0; font-size: 20px; letter-spacing: 0.5px; color: #ffffff;">${companyTitle}</h1>
+          <p style="margin: 4px 0 0; font-size: 12px; color: #cbd5e1;">Authorised fabricator of Prominance uPVC Windows &amp; Door Systems</p>
+          ${companyAddress || companyPhone ? `<p style="margin: 4px 0 0; font-size: 11px; color: #e2e8f0;">${[companyAddress, companyPhone ? `Phone: ${companyPhone}` : ""].filter(Boolean).join(" | ")}</p>` : ""}
+          <div style="margin-top: 10px; display: inline-block; background: #38bdf8; color: #0f172a; font-weight: bold; font-size: 11px; padding: 4px 12px; border-radius: 4px; text-transform: uppercase;">
+            ${badgeLabel}
+          </div>
+        </div>
+
+        <!-- Tailored Document Message -->
+        <div style="padding: 24px; font-size: 14px; line-height: 1.65; color: #1e293b;">
+          <p style="margin: 0 0 12px;">Dear <b>${clientName}</b>,</p>
+          <p style="margin: 0 0 14px;">${bodyIntro}</p>
+          <div style="background: #f1f5f9; border-left: 4px solid #103567; padding: 12px 16px; border-radius: 4px; margin: 16px 0;">
+            <p style="margin: 0 0 4px; font-size: 13px;"><b>Document No:</b> ${docNumber}</p>
+            <p style="margin: 0 0 4px; font-size: 13px;"><b>Date:</b> ${docDate}</p>
+            <p style="margin: 0; font-size: 14px; color: #103567;"><b>Grand Total (Incl. GST):</b> ₹${Math.round(grandTotal).toLocaleString("en-IN")}</p>
+          </div>
+          <p style="margin: 14px 0 0; font-size: 13px; color: #475569;">
+            The complete <b>${badgeLabel}</b> PDF (including window specifications, measurements, bank details, and terms &amp; conditions) is attached to this email.
+          </p>
+          <p style="margin: 18px 0 0; font-size: 13px; color: #475569;">
+            Regards,<br/>
+            <b style="color: #103567;">${companyTitle}</b><br/>
+            ${companyPhone ? `Phone: ${companyPhone}` : ""}
+          </p>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+}
 
 let transporter = null;
 let lastUser = null;
@@ -534,11 +590,76 @@ export async function sendQuotationEmail({ emailTo, quotation, customer }) {
     </html>
     `;
 
+    const logoPath = getLogoPath();
+    const qDocNumber = quotation.quotationNumber || "QT-DRAFT";
+    const qDocDate = quotation.quotationDate ? new Date(quotation.quotationDate).toLocaleDateString("en-IN") : new Date().toLocaleDateString("en-IN");
+
+    const pdfBuffer = await generateDocumentPdfBuffer({
+      docTypeLabel: "QUOTATION",
+      docNumber: qDocNumber,
+      docDate: qDocDate,
+      companyTitle,
+      companyAddress,
+      companyPhone,
+      companyEmail: companySettings?.email || companySettings?.businessEmail || "",
+      companyGstin,
+      clientName,
+      clientAddress,
+      clientCity,
+      clientState,
+      clientPhone,
+      clientEmail,
+      clientGst,
+      specs: { series, glass, sash, mesh },
+      windowItems: validWindowItems,
+      rawMaterials: validRawMaterials,
+      windowSubtotal,
+      rawMaterialSubtotal: rawSubtotal,
+      grossSubtotal,
+      discountPercent,
+      discountAmt,
+      taxableSubtotal,
+      gstPercent: qGstPercent,
+      taxAmount,
+      grandTotal,
+      bank: { bankName, accountHolder: acHolder, accountNumber: acNumber, ifscCode, branch },
+      termsList,
+    });
+
+    const qEmailHtml = buildBrandedDocumentEmailHtml({
+      companyTitle,
+      companyAddress,
+      companyPhone,
+      badgeLabel: "QUOTATION",
+      clientName,
+      docNumber: qDocNumber,
+      docDate: qDocDate,
+      grandTotal,
+      bodyIntro: `Thank you for your interest in <b>${companyTitle}</b>. Please find attached your customized <b>Quotation (${qDocNumber})</b> for your uPVC Windows &amp; Doors requirement.`,
+      hasLogo: Boolean(logoPath),
+    });
+
+    const attachments = [
+      {
+        filename: `${qDocNumber}.pdf`,
+        content: pdfBuffer,
+        contentType: "application/pdf",
+      },
+    ];
+    if (logoPath) {
+      attachments.push({
+        filename: "ddupvc-logo.jpeg",
+        path: logoPath,
+        cid: "ddupvc-logo",
+      });
+    }
+
     const info = await mailer.sendMail({
       from: `"DD UPVC WINDOWS" <${user}>`,
       to: emailTo,
-      subject: `Quotation ${quotation.quotationNumber || ""} - DD UPVC WINDOWS SYSTEM`,
-      html,
+      subject: `Quotation ${qDocNumber} - DD UPVC WINDOWS SYSTEM`,
+      html: qEmailHtml,
+      attachments,
     });
 
     console.log(`✉️ Quotation email dispatched to ${emailTo} (MessageId: ${info.messageId})`);
@@ -850,11 +971,81 @@ export async function sendInvoiceEmail({ emailTo, invoice, customer }) {
     </html>
     `;
 
+    const logoPath = getLogoPath();
+    const invDateStr = invoice.invoiceDate ? new Date(invoice.invoiceDate).toLocaleDateString("en-IN") : new Date().toLocaleDateString("en-IN");
+    const invCompanyTitle = settings.companyLegalName || settings.displayName || "DD UPVC WINDOWS SYSTEMS";
+    const invCompanyAddr = [settings.address, settings.city, settings.state].filter(Boolean).join(", ") || "Kudri (Medical College Road), Shahdol, M.P.";
+    const invCompanyPhone = settings.phone || "+91 9826414729";
+
+    const pdfBuffer = await generateDocumentPdfBuffer({
+      docTypeLabel,
+      docNumber,
+      docDate: invDateStr,
+      companyTitle: invCompanyTitle,
+      companyAddress: invCompanyAddr,
+      companyPhone: invCompanyPhone,
+      companyEmail: settings.email || settings.businessEmail || "",
+      companyGstin: settings.gstin || "",
+      clientName,
+      clientAddress,
+      clientPhone,
+      clientEmail,
+      clientGst,
+      specs: invoice.specifications || {},
+      windowItems: validWindowItems,
+      rawMaterials: validRawMaterials,
+      windowSubtotal,
+      rawMaterialSubtotal: rawSubtotal,
+      grossSubtotal,
+      discountPercent,
+      discountAmt,
+      taxableSubtotal,
+      gstPercent: invGstPercent,
+      taxAmount,
+      grandTotal,
+      bank: { bankName, accountHolder: acHolder, accountNumber: acNumber, ifscCode, branch },
+      termsList,
+    });
+
+    const bodyIntro =
+      docTypeLabel === "PROFORMA INVOICE"
+        ? `Please find attached your <b>Proforma Invoice (${docNumber})</b> from <b>${invCompanyTitle}</b>. Kindly review the attached document for payment and fabrication schedule details.`
+        : `Please find attached your <b>Tax Invoice (${docNumber})</b> from <b>${invCompanyTitle}</b>. Thank you for your business.`;
+
+    const invHtml = buildBrandedDocumentEmailHtml({
+      companyTitle: invCompanyTitle,
+      companyAddress: invCompanyAddr,
+      companyPhone: invCompanyPhone,
+      badgeLabel: docTypeLabel,
+      clientName,
+      docNumber,
+      docDate: invDateStr,
+      grandTotal,
+      bodyIntro,
+      hasLogo: Boolean(logoPath),
+    });
+
+    const attachments = [
+      {
+        filename: `${docNumber}.pdf`,
+        content: pdfBuffer,
+        contentType: "application/pdf",
+      },
+    ];
+    if (logoPath) {
+      attachments.push({
+        filename: "ddupvc-logo.jpeg",
+        path: logoPath,
+        cid: "ddupvc-logo",
+      });
+    }
+
     const info = await mailer.sendMail({
       from: `"DD UPVC WINDOWS" <${user}>`,
       to: emailTo,
       subject: `${docTypeLabel} ${docNumber} - DD UPVC WINDOWS SYSTEM`,
-      html,
+      html: invHtml,
+      attachments,
     });
 
     console.log(`✉️ ${docTypeLabel} email dispatched to ${emailTo} (MessageId: ${info.messageId})`);

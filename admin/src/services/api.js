@@ -92,7 +92,7 @@ export const authAPI = {
 
 // Dashboard
 export const dashboardAPI = {
-  getStats: () => api.get("/dashboard"),
+  getStats: (params) => api.get("/dashboard", { params }),
 };
 
 // Employees

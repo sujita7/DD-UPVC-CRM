@@ -17,7 +17,7 @@ export default function Dashboard() {
   const [timeRange, setTimeRange] = useState("Last 6 months");
   const [stats, setStats] = useState({
     salesThisMonth: 0,
-    salesGrowth: 12.4,
+    salesGrowth: 0,
     outstandingDues: 0,
     dueInvoicesCount: 0,
     activeOrdersCount: 0,
@@ -29,10 +29,12 @@ export default function Dashboard() {
   const [recentOrders, setRecentOrders] = useState([]);
   const [priorities, setPriorities] = useState([]);
 
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = async (range = timeRange) => {
     setLoading(true);
     try {
-      const res = await dashboardAPI.getStats();
+      const res = await dashboardAPI.getStats({
+        range: range === "This year" ? "year" : "6months",
+      });
       if (res.data?.ok || res.data?.stats) {
         const d = res.data;
         if (d.stats) setStats(d.stats);
@@ -50,8 +52,8 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    fetchDashboardData();
-  }, []);
+    fetchDashboardData(timeRange);
+  }, [timeRange]);
 
   const handleToggleTask = async (taskId, currentStatus) => {
     const nextStatus = currentStatus === "completed" ? "pending" : "completed";
@@ -215,7 +217,7 @@ export default function Dashboard() {
                       <b>{p.count}</b>
                     </div>
                     <div className="progress">
-                      <span style={{ width: Math.max(8, p.pct) + "%", background: p.color }}></span>
+                      <span style={{ width: (p.count > 0 ? Math.max(8, p.pct) : 0) + "%", background: p.color }}></span>
                     </div>
                   </div>
                 ))}

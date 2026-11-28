@@ -87,13 +87,11 @@ router.put("/api/suppliers/:id", requireAuth, async (req, res, next) => {
 // DELETE /api/suppliers/:id
 router.delete("/api/suppliers/:id", requireAuth, async (req, res, next) => {
   try {
-    const supplier = await Supplier.findByIdAndUpdate(
-      req.params.id,
-      { $set: { status: "inactive" } },
-      { new: true }
-    ).lean();
+    const supplier = await Supplier.findById(req.params.id);
     if (!supplier) return res.status(404).json({ error: "NOT_FOUND", message: "Supplier not found." });
-    return res.json({ ok: true, message: "Supplier deactivated.", supplier });
+
+    await Supplier.findByIdAndDelete(req.params.id);
+    return res.json({ ok: true, message: "Supplier deleted successfully.", supplier });
   } catch (error) {
     return next(error);
   }

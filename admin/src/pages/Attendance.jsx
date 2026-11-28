@@ -549,8 +549,8 @@ export default function Attendance() {
             <span>Calendar rule</span>
             <span className="staticon">▦</span>
           </div>
-          <strong>{currentHoliday ? currentHoliday.name : isSunday ? "Sunday (Week Off)" : "Working Day"}</strong>
-          <span className="trend">Automated holiday logic</span>
+          <strong>{currentHoliday ? "Holiday" : isSunday ? "Sunday (Week Off)" : "Working Day"}</strong>
+          <span className="trend">{currentHoliday ? currentHoliday.name : "Automated holiday logic"}</span>
         </div>
       </div>
 

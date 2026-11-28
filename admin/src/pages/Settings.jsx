@@ -146,6 +146,16 @@ export default function Settings() {
   };
 
   const handleSave = async () => {
+    const trimmedPhone = (form.phone || "").trim();
+    if (!/^\d{10}$/.test(trimmedPhone)) {
+      message.error("Phone / Helpline must be a valid 10-digit number.");
+      return;
+    }
+    const trimmedWhatsapp = (form.whatsappSender || "").trim();
+    if (trimmedWhatsapp && !/^\d{10}$/.test(trimmedWhatsapp)) {
+      message.error("WhatsApp Sender Number must be a valid 10-digit number.");
+      return;
+    }
     setSaving(true);
     try {
       await settingsAPI.update(form);
@@ -214,9 +224,11 @@ export default function Settings() {
             <div className="field">
               <label>Phone / Helpline *</label>
               <input
+                type="tel"
+                maxLength={10}
                 value={form.phone}
-                onChange={(e) => handleFieldChange("phone", e.target.value)}
-                placeholder="e.g. +91 9826414729"
+                onChange={(e) => handleFieldChange("phone", e.target.value.replace(/\D/g, "").slice(0, 10))}
+                placeholder="10-digit mobile number"
               />
             </div>
             <div className="field">
@@ -234,9 +246,11 @@ export default function Settings() {
             <div className="field">
               <label>WhatsApp Sender Number</label>
               <input
+                type="tel"
+                maxLength={10}
                 value={form.whatsappSender}
-                onChange={(e) => handleFieldChange("whatsappSender", e.target.value)}
-                placeholder="e.g. +91 9826414729"
+                onChange={(e) => handleFieldChange("whatsappSender", e.target.value.replace(/\D/g, "").slice(0, 10))}
+                placeholder="10-digit mobile number"
               />
             </div>
             <div className="field" style={{ gridColumn: "span 2" }}>

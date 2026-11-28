@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
-import { Customer } from "../models/index.js";
+import { Customer, Invoice } from "../models/index.js";
 
 const router = Router();
 
@@ -24,14 +24,50 @@ router.get("/api/customers", requireAuth, async (req, res, next) => {
       ];
     }
 
-    const [customers, total] = await Promise.all([
+    const [customers, total, allInvoices] = await Promise.all([
       Customer.find(filter).sort({ createdAt: -1 }).skip(skip).limit(Number(limit)).lean(),
       Customer.countDocuments(filter),
+      Invoice.find({}).lean(),
     ]);
+
+    const statsMap = {};
+    for (const inv of allInvoices) {
+      const invType = (inv.invoiceType || "").toLowerCase();
+      const status = (inv.status || "").toLowerCase();
+      const payStatus = (inv.paymentStatus || "").toLowerCase();
+      if (invType === "proforma" || status === "cancelled" || payStatus === "cancelled") continue;
+
+      const custId = String(inv.customer?._id || inv.customer?.id || inv.customer || "");
+      if (!custId) continue;
+
+      const invTotal = Number(inv.totalAmount || inv.grandTotal) || 0;
+      const isPaid = payStatus === "paid" || payStatus === "settle" || payStatus === "settled" || status === "paid" || status === "settle";
+      const paid = isPaid ? invTotal : Number(inv.paidAmount) || 0;
+      const balance = isPaid
+        ? 0
+        : inv.balanceAmount !== undefined && inv.balanceAmount !== null
+        ? Math.max(0, Number(inv.balanceAmount))
+        : Math.max(0, invTotal - paid);
+
+      if (!statsMap[custId]) {
+        statsMap[custId] = { totalInvoiced: 0, totalPaid: 0, outstandingBalance: 0 };
+      }
+      statsMap[custId].totalInvoiced += invTotal;
+      statsMap[custId].totalPaid += paid;
+      statsMap[custId].outstandingBalance += balance;
+    }
+
+    const enrichedCustomers = customers.map((c) => {
+      const cid = String(c._id || c.id || "");
+      return {
+        ...c,
+        financialSummary: statsMap[cid] || { totalInvoiced: 0, totalPaid: 0, outstandingBalance: 0 },
+      };
+    });
 
     return res.json({
       ok: true,
-      customers,
+      customers: enrichedCustomers,
       pagination: { total, page: Number(page), limit: Number(limit), pages: Math.ceil(total / limit) },
     });
   } catch (error) {

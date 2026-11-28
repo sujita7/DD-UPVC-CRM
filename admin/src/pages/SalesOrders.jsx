@@ -26,6 +26,27 @@ function fulfillmentMeasurementPill(m) {
   return <span className="pill amber">TENTATIVE</span>;
 }
 
+function parseArrayField(val) {
+  if (Array.isArray(val)) return val;
+  if (typeof val === "string") {
+    try {
+      const parsed = JSON.parse(val);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function getOrderCustomerDisplay(order) {
+  const liveCust = order?.customer && typeof order.customer === "object" ? order.customer : null;
+  const snap = order?.customerSnapshot || null;
+  const name = liveCust?.companyName || liveCust?.name || snap?.companyName || snap?.name || "Client";
+  const sub = liveCust?.phone || snap?.phone || liveCust?.email || snap?.email || snap?.contactPerson || "";
+  return { name, sub };
+}
+
 export default function SalesOrders() {
   const { message } = App.useApp();
   const [orders, setOrders] = useState([]);
@@ -51,20 +72,22 @@ export default function SalesOrders() {
     status: "confirmed",
     fulfillmentMeasurement: "tentative",
     advancePaid: "",
+    discountPercentage: "",
+    taxPercentage: 18,
     notes: "",
     lineItems: [
       {
-        productId: "SW-02",
-        productCode: "SW-02",
-        windowType: "3 Track Sliding Window",
-        description: "3 Track Sliding Window",
-        width: 1785,
-        height: 2018,
-        sqFt: 39.63,
+        productId: "",
+        productCode: "",
+        windowType: "",
+        description: "",
+        width: "",
+        height: "",
+        sqFt: "",
         quantity: 1,
-        rate: 690,
-        unitPrice: 690,
-        total: 27344.7,
+        rate: "",
+        unitPrice: "",
+        total: 0,
       },
     ],
     rawMaterials: [],
@@ -84,7 +107,7 @@ export default function SalesOrders() {
 
   const fetchCustomers = async () => {
     try {
-      const res = await customerAPI.list({ limit: 100 });
+      const res = await customerAPI.list({ limit: 500 });
       setCustomers(res.data?.customers || []);
     } catch (err) {
       console.error(err);
@@ -108,28 +131,32 @@ export default function SalesOrders() {
 
   const handleOpenCreate = () => {
     setEditingOrder(null);
+    setWindowCategoryFilter("All Categories");
+    setRawCategoryFilter("All");
     setForm({
-      customerId: customers[0]?._id || "",
+      customerId: customers[0]?._id || customers[0]?.id || "",
       projectName: "Villa Window Installation",
       orderDate: dayjs().format("YYYY-MM-DD"),
       deliveryDate: dayjs().add(30, "day").format("YYYY-MM-DD"),
       status: "confirmed",
       fulfillmentMeasurement: "tentative",
       advancePaid: "",
+      discountPercentage: "",
+      taxPercentage: 18,
       notes: "Fabrication according to verified Prominance uPVC specifications. FOR delivery basis.",
       lineItems: [
         {
-          productId: "SW-02",
-          productCode: "SW-02",
-          windowType: "3 Track Sliding Window",
-          description: "3 Track Sliding Window",
-          width: 1785,
-          height: 2018,
-          sqFt: 39.63,
+          productId: "",
+          productCode: "",
+          windowType: "",
+          description: "",
+          width: "",
+          height: "",
+          sqFt: "",
           quantity: 1,
-          rate: 690,
-          unitPrice: 690,
-          total: 27344.7,
+          rate: "",
+          unitPrice: "",
+          total: 0,
         },
       ],
       rawMaterials: [],
@@ -140,71 +167,104 @@ export default function SalesOrders() {
 
   const handleOpenEdit = (order) => {
     setEditingOrder(order);
-    const rawItems = Array.isArray(order.items) && order.items.length > 0
-      ? order.items
-      : Array.isArray(order.lineItems) && order.lineItems.length > 0
-      ? order.lineItems
-      : [];
+    setWindowCategoryFilter("All Categories");
+    setRawCategoryFilter("All");
 
-    const mappedItems = rawItems.length > 0 ? rawItems.map((it) => {
+    const orderItems = parseArrayField(order.items);
+    const orderLineItems = parseArrayField(order.lineItems);
+    const rawItems = orderItems.length > 0 ? orderItems : orderLineItems;
+
+    const mappedItems = rawItems.map((it) => {
       const w = Number(it.width) || 0;
       const h = Number(it.height) || 0;
+      let baseWindowType = it.windowType || "";
+      const baseDesc = it.description || "";
+
+      if (!baseWindowType && baseDesc) {
+        baseWindowType = baseDesc.replace(/\s*\(\d+x\d+mm\)\s*$/, "");
+      }
+
       const computedSqFt = w > 0 && h > 0 ? Math.round(((w * h) / 90900) * 100) / 100 : Number(it.sqFt || 0);
-      const rate = Number(it.unitPrice !== undefined ? it.unitPrice : it.rate !== undefined ? it.rate : 690);
+      const hasRate = it.unitPrice !== undefined && it.unitPrice !== null && it.unitPrice !== ""
+        ? Number(it.unitPrice)
+        : it.rate !== undefined && it.rate !== null && it.rate !== ""
+        ? Number(it.rate)
+        : "";
       const qty = Number(it.quantity) || 1;
-      const total = computedSqFt > 0 ? Math.round(computedSqFt * rate * qty * 10) / 10 : Number(it.total || rate * qty);
+      const numRate = Number(hasRate) || 0;
+      const total = computedSqFt > 0 ? Math.round(computedSqFt * numRate * qty * 10) / 10 : Number(it.total || numRate * qty);
 
       return {
         productId: it.productId || "",
         productCode: it.productCode || "",
-        windowType: it.windowType || it.description || "Window Unit",
-        description: it.description || it.windowType || "Window Unit",
+        windowType: baseWindowType || baseDesc || "",
+        description: baseDesc || baseWindowType || "",
         width: w > 0 ? w : "",
         height: h > 0 ? h : "",
         sqFt: computedSqFt > 0 ? computedSqFt : "",
         quantity: qty,
-        rate: rate > 0 ? rate : "",
-        unitPrice: rate > 0 ? rate : "",
+        rate: hasRate !== "" && numRate >= 0 ? hasRate : "",
+        unitPrice: hasRate !== "" && numRate >= 0 ? hasRate : "",
         total,
       };
-    }) : [
-      {
-        productId: "SW-02",
-        productCode: "SW-02",
-        windowType: "3 Track Sliding Window",
-        description: "3 Track Sliding Window",
-        width: 1500,
-        height: 1500,
-        sqFt: 24.75,
-        quantity: 1,
-        rate: 690,
-        unitPrice: 690,
-        total: 17077.5,
-      },
-    ];
+    });
 
-    const mappedRaw = Array.isArray(order.rawMaterials) ? order.rawMaterials : [];
+    const mappedRaw = parseArrayField(order.rawMaterials).map((rm) => {
+      const rmRate = rm.rate !== undefined && rm.rate !== null && rm.rate !== ""
+        ? Number(rm.rate)
+        : rm.unitPrice !== undefined && rm.unitPrice !== null && rm.unitPrice !== ""
+        ? Number(rm.unitPrice)
+        : "";
+      return {
+        productId: rm.productId || "",
+        productCode: rm.productCode || "",
+        description: rm.description || "",
+        meter: rm.meter !== undefined && rm.meter !== null && Number(rm.meter) > 0 ? Number(rm.meter) : "",
+        sqFt: rm.sqFt !== undefined && rm.sqFt !== null && Number(rm.sqFt) > 0 ? Number(rm.sqFt) : "",
+        quantity: rm.quantity !== undefined && rm.quantity !== null ? Number(rm.quantity) || 1 : 1,
+        rate: rmRate,
+        total: Number(rm.total) || 0,
+      };
+    });
+
+    const grossFromOrder =
+      Math.round(mappedItems.reduce((acc, it) => acc + (Number(it.total) || 0), 0)) +
+      Math.round(mappedRaw.reduce((acc, rm) => acc + (Number(rm.total) || 0), 0));
+
+    let resolvedDiscount = "";
+    if (order.discountPercentage !== undefined && order.discountPercentage !== null && order.discountPercentage !== "") {
+      const numDisc = Number(order.discountPercentage);
+      if (numDisc > 0) {
+        resolvedDiscount = numDisc;
+      } else if (Number(order.discountAmount) > 0 && grossFromOrder > 0) {
+        resolvedDiscount = Math.round((Number(order.discountAmount) / grossFromOrder) * 1000) / 10;
+      }
+    } else if (Number(order.discountAmount) > 0 && grossFromOrder > 0) {
+      resolvedDiscount = Math.round((Number(order.discountAmount) / grossFromOrder) * 1000) / 10;
+    } else if (order.subtotal !== undefined && order.subtotal !== null && grossFromOrder > Number(order.subtotal) && grossFromOrder - Number(order.subtotal) >= 1) {
+      resolvedDiscount = Math.round(((grossFromOrder - Number(order.subtotal)) / grossFromOrder) * 1000) / 10;
+    }
+
+    let resolvedTax = 18;
+    if (order.taxPercentage !== undefined && order.taxPercentage !== null && order.taxPercentage !== "") {
+      resolvedTax = Number(order.taxPercentage);
+    } else if (Number(order.subtotal) > 0 && order.taxAmount !== undefined && order.taxAmount !== null) {
+      resolvedTax = Math.round((Number(order.taxAmount) / Number(order.subtotal)) * 1000) / 10;
+    }
 
     setForm({
-      customerId: order.customer?._id || order.customer || "",
+      customerId: order.customer?._id || order.customer?.id || order.customer || "",
       projectName: order.projectName || "",
       orderDate: order.orderDate ? dayjs(order.orderDate).format("YYYY-MM-DD") : dayjs().format("YYYY-MM-DD"),
       deliveryDate: order.deliveryDate ? dayjs(order.deliveryDate).format("YYYY-MM-DD") : dayjs().add(30, "day").format("YYYY-MM-DD"),
       status: order.status || "confirmed",
       fulfillmentMeasurement: order.fulfillmentMeasurement || "tentative",
       advancePaid: order.advancePaid !== undefined && order.advancePaid !== null && Number(order.advancePaid) > 0 ? Number(order.advancePaid) : "",
+      discountPercentage: resolvedDiscount,
+      taxPercentage: resolvedTax,
       notes: order.notes || "",
       lineItems: mappedItems,
-      rawMaterials: mappedRaw.map((rm) => ({
-        productId: rm.productId || "",
-        productCode: rm.productCode || "",
-        description: rm.description || "",
-        meter: rm.meter !== undefined ? rm.meter : "",
-        sqFt: rm.sqFt !== undefined ? rm.sqFt : "",
-        quantity: rm.quantity !== undefined ? rm.quantity : 1,
-        rate: rm.rate !== undefined ? rm.rate : rm.unitPrice !== undefined ? rm.unitPrice : "",
-        total: Number(rm.total) || 0,
-      })),
+      rawMaterials: mappedRaw,
     });
     setViewMode("form");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -455,8 +515,17 @@ export default function SalesOrders() {
 
   const windowSubtotal = Math.round(validWindowLines.reduce((acc, it) => acc + (Number(it.total) || 0), 0));
   const rawMaterialSubtotal = Math.round(validRawLines.reduce((acc, it) => acc + (Number(it.total) || 0), 0));
-  const subtotal = windowSubtotal + rawMaterialSubtotal;
-  const tax = Math.round(subtotal * 0.18);
+  const grossSubtotal = windowSubtotal + rawMaterialSubtotal;
+  const discountPercent = Math.min(100, Math.max(0, Number(form.discountPercentage) || 0));
+  const discountAmount = Math.round((grossSubtotal * discountPercent) / 100);
+  const subtotal = Math.max(0, grossSubtotal - discountAmount);
+  const gstPercent =
+    form.taxPercentage === ""
+      ? 0
+      : form.taxPercentage === undefined || form.taxPercentage === null
+      ? 18
+      : Math.min(100, Math.max(0, Number(form.taxPercentage) || 0));
+  const tax = Math.round((subtotal * gstPercent) / 100);
   const totalAmount = subtotal + tax;
   const advancePaid = Number(form.advancePaid) || 0;
   const balanceDue = Math.max(0, totalAmount - advancePaid);
@@ -487,8 +556,22 @@ export default function SalesOrders() {
     }
 
     try {
+      const selectedCust = customers.find((c) => (c._id || c.id) === form.customerId);
       const payload = {
         customer: form.customerId,
+        ...(selectedCust
+          ? {
+              customerSnapshot: {
+                name: selectedCust.name || selectedCust.companyName || "",
+                companyName: selectedCust.companyName || selectedCust.name || "",
+                contactPerson: selectedCust.contactPerson || "",
+                email: selectedCust.email || "",
+                phone: selectedCust.phone || "",
+                gstNumber: selectedCust.gstNumber || selectedCust.taxNumber || "",
+                billingAddress: selectedCust.billingAddress || selectedCust.address || "",
+              },
+            }
+          : {}),
         projectName: form.projectName,
         orderDate: form.orderDate,
         deliveryDate: form.deliveryDate,
@@ -522,19 +605,22 @@ export default function SalesOrders() {
           total: Number(rm.total) || 0,
         })),
         subtotal,
+        discountPercentage: discountPercent,
+        discountAmount,
+        taxPercentage: gstPercent,
         taxAmount: tax,
         totalAmount,
       };
 
       if (editingOrder) {
-        await salesOrderAPI.update(editingOrder._id, payload);
+        await salesOrderAPI.update(editingOrder._id || editingOrder.id, payload);
         message.success("Sales order updated successfully.");
       } else {
         await salesOrderAPI.create(payload);
         message.success("Sales order confirmed successfully.");
       }
+      await fetchOrders();
       setViewMode("list");
-      fetchOrders();
     } catch (err) {
       message.error(err.response?.data?.message || "Failed to save sales order.");
     }
@@ -544,17 +630,17 @@ export default function SalesOrders() {
     if (!editingOrder) return;
     if (!window.confirm("Are you sure you want to delete this sales order?")) return;
     try {
-      await salesOrderAPI.delete(editingOrder._id);
+      await salesOrderAPI.delete(editingOrder._id || editingOrder.id);
       message.success("Sales order deleted.");
+      await fetchOrders();
       setViewMode("list");
-      fetchOrders();
     } catch (err) {
       message.error("Failed to delete sales order.");
     }
   };
 
   const filteredOrders = orders.filter((o) => {
-    const custName = o.customerSnapshot?.companyName || o.customerSnapshot?.name || o.customer?.companyName || "";
+    const custName = getOrderCustomerDisplay(o).name;
     const matches =
       custName.toLowerCase().includes(search.toLowerCase()) ||
       (o.orderNumber || "").toLowerCase().includes(search.toLowerCase()) ||
@@ -588,7 +674,7 @@ export default function SalesOrders() {
         {/* Navigation Breadcrumb & Back Bar */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <div className="crumb" style={{ marginBottom: 0 }}>
-            ARCIOX <span style={{ margin: "0 6px" }}>/</span> SALES ORDERS <span style={{ margin: "0 6px" }}>/</span>{" "}
+            DD UPVC <span style={{ margin: "0 6px" }}>/</span> SALES ORDERS <span style={{ margin: "0 6px" }}>/</span>{" "}
             <b>{editingOrder ? `EDIT ${editingOrder.orderNumber}` : "NEW ORDER"}</b>
           </div>
           <button
@@ -639,7 +725,7 @@ export default function SalesOrders() {
                 <select value={form.customerId} onChange={(e) => setForm({ ...form, customerId: e.target.value })}>
                   <option value="">Select Customer...</option>
                   {customers.map((c) => (
-                    <option key={c._id} value={c._id}>
+                    <option key={c._id || c.id} value={c._id || c.id}>
                       {c.companyName || c.name} {c.phone ? `(${c.phone})` : ""}
                     </option>
                   ))}
@@ -744,107 +830,115 @@ export default function SalesOrders() {
                 </tr>
               </thead>
               <tbody>
-                {form.lineItems.map((item, idx) => (
-                  <tr key={idx}>
-                    <td style={{ textAlign: "center", fontWeight: 600 }}>{idx + 1}</td>
-                    <td>
-                      <select
-                        style={{ width: "100%", fontSize: 12, padding: "6px 8px" }}
-                        value={item.productId || ""}
-                        onChange={(e) => handleWindowSelect(idx, e.target.value)}
-                      >
-                        <option value="">-- Select Window / Door Design --</option>
-                        <option value="OTHER" style={{ fontWeight: 700, color: "#103567" }}>
-                          ➕ Other / Custom Window (Enter Manually)
-                        </option>
-                        {WINDOW_DESIGN_CATEGORIES.filter((c) => c !== "All Categories")
-                          .filter((cat) => windowCategoryFilter === "All Categories" || cat === windowCategoryFilter)
-                          .map((cat) => (
-                            <optgroup key={cat} label={`🪟 ${cat}`}>
-                              {UPVC_WINDOW_DESIGNS.filter((w) => w.category === cat).map((w) => (
-                                <option key={w.id} value={w.id}>
-                                  {w.name} (₹{w.defaultRate}/sqft)
-                                </option>
-                              ))}
-                            </optgroup>
-                          ))}
-                      </select>
-                    </td>
-                    <td>
-                      <input
-                        style={{ width: "100%", fontSize: 12, padding: "5px 8px" }}
-                        placeholder={item.productId === "OTHER" ? "Enter custom window name..." : "e.g. 3 Track Sliding Window"}
-                        value={item.windowType || item.description || ""}
-                        onChange={(e) => handleLineChange(idx, "windowType", e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
-                        placeholder="W (mm)"
-                        value={item.width !== undefined ? item.width : ""}
-                        onChange={(e) => handleLineChange(idx, "width", e.target.value)}
-                        onWheel={(e) => e.target.blur()}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
-                        placeholder="H (mm)"
-                        value={item.height !== undefined ? item.height : ""}
-                        onChange={(e) => handleLineChange(idx, "height", e.target.value)}
-                        onWheel={(e) => e.target.blur()}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        step="0.01"
-                        style={{ width: "100%", fontSize: 12, padding: "5px 6px", background: "#f8fafc", fontWeight: 600 }}
-                        value={item.sqFt !== undefined ? item.sqFt : ""}
-                        onChange={(e) => handleLineChange(idx, "sqFt", e.target.value)}
-                        onWheel={(e) => e.target.blur()}
-                        placeholder="Sq. Ft"
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        min="1"
-                        style={{ width: "100%", minWidth: 65, fontSize: 12, padding: "5px 6px", textAlign: "center" }}
-                        value={item.quantity !== undefined ? item.quantity : 1}
-                        onChange={(e) => handleLineChange(idx, "quantity", e.target.value)}
-                        onWheel={(e) => e.target.blur()}
-                        placeholder="Qty"
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
-                        value={item.rate !== undefined ? item.rate : item.unitPrice !== undefined ? item.unitPrice : ""}
-                        onChange={(e) => handleLineChange(idx, "rate", e.target.value)}
-                        onWheel={(e) => e.target.blur()}
-                        placeholder="₹ Rate"
-                      />
-                    </td>
-                    <td style={{ textAlign: "right", fontWeight: 700, color: "#103567", fontSize: 13 }}>
-                      ₹{Number(item.total || 0).toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-                    </td>
-                    <td style={{ textAlign: "center" }}>
-                      <button
-                        type="button"
-                        className="btn"
-                        style={{ color: "var(--red)", padding: "2px 6px", fontSize: 11 }}
-                        onClick={() => handleRemoveLine(idx)}
-                      >
-                        ✕
-                      </button>
+                {form.lineItems && form.lineItems.length > 0 ? (
+                  form.lineItems.map((item, idx) => (
+                    <tr key={idx}>
+                      <td style={{ textAlign: "center", fontWeight: 600 }}>{idx + 1}</td>
+                      <td>
+                        <select
+                          style={{ width: "100%", fontSize: 12, padding: "6px 8px" }}
+                          value={item.productId || ""}
+                          onChange={(e) => handleWindowSelect(idx, e.target.value)}
+                        >
+                          <option value="">-- Select Window / Door Design --</option>
+                          <option value="OTHER" style={{ fontWeight: 700, color: "#103567" }}>
+                            ➕ Other / Custom Window (Enter Manually)
+                          </option>
+                          {WINDOW_DESIGN_CATEGORIES.filter((c) => c !== "All Categories")
+                            .filter((cat) => windowCategoryFilter === "All Categories" || cat === windowCategoryFilter)
+                            .map((cat) => (
+                              <optgroup key={cat} label={`🪟 ${cat}`}>
+                                {UPVC_WINDOW_DESIGNS.filter((w) => w.category === cat).map((w) => (
+                                  <option key={w.id} value={w.id}>
+                                    {w.name} (₹{w.defaultRate}/sqft)
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))}
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          style={{ width: "100%", fontSize: 12, padding: "5px 8px" }}
+                          placeholder={item.productId === "OTHER" ? "Enter custom window name..." : "e.g. 3 Track Sliding Window"}
+                          value={item.windowType || item.description || ""}
+                          onChange={(e) => handleLineChange(idx, "windowType", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
+                          placeholder="W (mm)"
+                          value={item.width !== undefined ? item.width : ""}
+                          onChange={(e) => handleLineChange(idx, "width", e.target.value)}
+                          onWheel={(e) => e.target.blur()}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
+                          placeholder="H (mm)"
+                          value={item.height !== undefined ? item.height : ""}
+                          onChange={(e) => handleLineChange(idx, "height", e.target.value)}
+                          onWheel={(e) => e.target.blur()}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          step="0.01"
+                          style={{ width: "100%", fontSize: 12, padding: "5px 6px", background: "#f8fafc", fontWeight: 600 }}
+                          value={item.sqFt !== undefined ? item.sqFt : ""}
+                          onChange={(e) => handleLineChange(idx, "sqFt", e.target.value)}
+                          onWheel={(e) => e.target.blur()}
+                          placeholder="Sq. Ft"
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          min="1"
+                          style={{ width: "100%", minWidth: 65, fontSize: 12, padding: "5px 6px", textAlign: "center" }}
+                          value={item.quantity !== undefined ? item.quantity : 1}
+                          onChange={(e) => handleLineChange(idx, "quantity", e.target.value)}
+                          onWheel={(e) => e.target.blur()}
+                          placeholder="Qty"
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
+                          value={item.rate !== undefined ? item.rate : item.unitPrice !== undefined ? item.unitPrice : ""}
+                          onChange={(e) => handleLineChange(idx, "rate", e.target.value)}
+                          onWheel={(e) => e.target.blur()}
+                          placeholder="₹ Rate"
+                        />
+                      </td>
+                      <td style={{ textAlign: "right", fontWeight: 700, color: "#103567", fontSize: 13 }}>
+                        ₹{Number(item.total || 0).toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                      </td>
+                      <td style={{ textAlign: "center" }}>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ color: "var(--red)", padding: "2px 6px", fontSize: 11 }}
+                          onClick={() => handleRemoveLine(idx)}
+                        >
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={10} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
+                      No window or door items added. Click <b>"＋ Add Window / Door"</b> above if this order includes windows or doors.
                     </td>
                   </tr>
-                ))}
+                )}
               </tbody>
               <tfoot>
                 <tr style={{ background: "#f8fafc", fontWeight: 700, borderTop: "2px solid #cbd5e1" }}>
@@ -1062,11 +1156,85 @@ export default function SalesOrders() {
             <div className="cardbody">
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 10 }}>
                 <span className="muted">Fabrication Subtotal:</span>
-                <b>₹{subtotal.toLocaleString("en-IN")}</b>
+                <b>₹{grossSubtotal.toLocaleString("en-IN")}</b>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 10 }}>
-                <span className="muted">GST (18%):</span>
-                <b>₹{tax.toLocaleString("en-IN")}</b>
+              <div
+                style={{
+                  background: "#f8fafc",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 6,
+                  padding: "8px 12px",
+                  marginBottom: 10,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: "#0f172a", margin: 0 }}>
+                    Discount % (Optional):
+                  </label>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.5"
+                      onWheel={(e) => e.target.blur()}
+                      style={{ width: 75, padding: "4px 8px", fontSize: 13, textAlign: "right", borderRadius: 4 }}
+                      value={form.discountPercentage !== undefined ? form.discountPercentage : ""}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          discountPercentage: e.target.value === "" ? "" : Math.max(0, Math.min(100, Number(e.target.value))),
+                        })
+                      }
+                      placeholder="0"
+                    />
+                    <span style={{ fontWeight: 600, color: "#475569" }}>%</span>
+                  </div>
+                </div>
+                {discountAmount > 0 && (
+                  <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 12, color: "#dc2626" }}>
+                    <span>Discount Deduction:</span>
+                    <b>- ₹{discountAmount.toLocaleString("en-IN")} ({discountPercent}%)</b>
+                  </div>
+                )}
+              </div>
+              <div
+                style={{
+                  background: "#fff",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 6,
+                  padding: "8px 12px",
+                  marginBottom: 10,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: "#0f172a", margin: 0 }}>
+                    GST %:
+                  </label>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.5"
+                      onWheel={(e) => e.target.blur()}
+                      style={{ width: 75, padding: "4px 8px", fontSize: 13, textAlign: "right", borderRadius: 4 }}
+                      value={form.taxPercentage !== undefined && form.taxPercentage !== null ? form.taxPercentage : 18}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          taxPercentage: e.target.value === "" ? "" : Math.max(0, Math.min(100, Number(e.target.value))),
+                        })
+                      }
+                      placeholder="18"
+                    />
+                    <span style={{ fontWeight: 600, color: "#475569" }}>%</span>
+                  </div>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 12 }}>
+                  <span className="muted">GST ({gstPercent}%):</span>
+                  <b>₹{tax.toLocaleString("en-IN")}</b>
+                </div>
               </div>
               <div
                 style={{
@@ -1126,7 +1294,7 @@ export default function SalesOrders() {
   return (
     <>
       <div className="crumb">
-        ARCIOX <span style={{ margin: "0 6px" }}>/</span> SALES ORDERS
+        DD UPVC <span style={{ margin: "0 6px" }}>/</span> SALES ORDERS
       </div>
       <div className="pagehead">
         <div>
@@ -1228,19 +1396,21 @@ export default function SalesOrders() {
             </thead>
             <tbody>
               {filteredOrders.length > 0 ? (
-                filteredOrders.map((r, i) => (
-                  <tr key={r._id || i}>
+                filteredOrders.map((r, i) => {
+                  const custDisplay = getOrderCustomerDisplay(r);
+                  return (
+                  <tr key={r._id || r.id || i}>
                     <td>
                       <b>{r.orderNumber || `SO-2026-${String(i + 1).padStart(4, "0")}`}</b>
                     </td>
                     <td>
                       <div className="customer">
                         <div className="miniavatar">
-                          {(r.customerSnapshot?.companyName || r.customer?.companyName || "C").slice(0, 2).toUpperCase()}
+                          {(custDisplay.name || "C").slice(0, 2).toUpperCase()}
                         </div>
                         <div>
-                          <b>{r.customerSnapshot?.companyName || r.customer?.companyName || "Client"}</b>
-                          <small>{r.customerSnapshot?.contactPerson || r.customer?.phone || r.customer?.email}</small>
+                          <b>{custDisplay.name}</b>
+                          <small>{custDisplay.sub}</small>
                         </div>
                       </div>
                     </td>
@@ -1270,7 +1440,8 @@ export default function SalesOrders() {
                       </button>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               ) : (
                 <tr>
                   <td colSpan="10">
@@ -1285,7 +1456,7 @@ export default function SalesOrders() {
           </table>
         </div>
         <div style={{ padding: "12px 16px", color: "#8390a2", fontSize: 11, borderTop: "1px solid var(--line)" }}>
-          Showing {filteredOrders.length} sales orders · ARCIOX Order Fulfillment Pipeline
+          Showing {filteredOrders.length} sales orders · DD UPVC Order Fulfillment Pipeline
         </div>
       </div>
     </>

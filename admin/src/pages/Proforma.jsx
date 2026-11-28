@@ -630,7 +630,7 @@ export default function Proforma() {
         {/* Navigation Breadcrumb & Back Bar */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <div className="crumb" style={{ marginBottom: 0 }}>
-            ARCIOX <span style={{ margin: "0 6px" }}>/</span> PROFORMA INVOICES <span style={{ margin: "0 6px" }}>/</span>{" "}
+            DD UPVC <span style={{ margin: "0 6px" }}>/</span> PROFORMA INVOICES <span style={{ margin: "0 6px" }}>/</span>{" "}
             <b>{editingProforma ? `EDIT ${editingProforma.invoiceNumber || ""}` : "NEW PROFORMA INVOICE"}</b>
           </div>
           <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
@@ -1262,7 +1262,7 @@ export default function Proforma() {
   return (
     <>
       <div className="crumb">
-        ARCIOX <span style={{ margin: "0 6px" }}>/</span> PROFORMA INVOICES
+        DD UPVC <span style={{ margin: "0 6px" }}>/</span> PROFORMA INVOICES
       </div>
       <div className="pagehead">
         <div>
@@ -1299,7 +1299,14 @@ export default function Proforma() {
             <span>Pending Client Advance</span>
             <span className="staticon">◷</span>
           </div>
-          <strong>{proformas.length - paidCount}</strong>
+          <strong>
+            {
+              proformas.filter((p) => {
+                const st = (p.paymentStatus || p.status || "").toLowerCase();
+                return !["paid", "settle", "settled", "cancelled"].includes(st);
+              }).length
+            }
+          </strong>
           <span className="trend">Awaiting 50% commitment advance</span>
         </div>
         <div className="card stat">

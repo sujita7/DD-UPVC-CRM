@@ -26,6 +26,7 @@ export default function Suppliers() {
     taxNumber: "",
     paymentTerms: 30,
     category: "Profiles",
+    outstandingPayable: "",
     bankName: "",
     accountNumber: "",
     ifscCode: "",
@@ -59,6 +60,10 @@ export default function Suppliers() {
         taxNumber: supplier.taxNumber || "",
         paymentTerms: supplier.paymentTerms || 30,
         category: supplier.category || "Profiles",
+        outstandingPayable:
+          Number(supplier.currentBalance ?? supplier.financialSummary?.outstandingPayable) > 0
+            ? Number(supplier.currentBalance ?? supplier.financialSummary?.outstandingPayable)
+            : "",
         bankName: supplier.bankDetails?.bankName || "",
         accountNumber: supplier.bankDetails?.accountNumber || "",
         ifscCode: supplier.bankDetails?.ifscCode || "",
@@ -73,6 +78,7 @@ export default function Suppliers() {
         taxNumber: "",
         paymentTerms: 30,
         category: "Profiles",
+        outstandingPayable: "",
         bankName: "",
         accountNumber: "",
         ifscCode: "",
@@ -88,8 +94,8 @@ export default function Suppliers() {
       return;
     }
     const trimmedPhone = form.phone.trim();
-    if (trimmedPhone && !/^\d{10}$/.test(trimmedPhone)) {
-      message.error("Phone number must be exactly 10 digits.");
+    if (!/^\d{10}$/.test(trimmedPhone)) {
+      message.error("Phone number is required and must be exactly 10 digits.");
       return;
     }
     try {
@@ -101,6 +107,7 @@ export default function Suppliers() {
         taxNumber: form.taxNumber.trim(),
         paymentTerms: Number(form.paymentTerms) || 30,
         category: form.category,
+        currentBalance: Number(form.outstandingPayable) || 0,
         status: form.status,
         bankDetails: {
           bankName: form.bankName,
@@ -145,7 +152,10 @@ export default function Suppliers() {
     return (s.status || "active").toLowerCase() === filterStatus.toLowerCase();
   });
 
-  const totalPayable = suppliers.reduce((acc, s) => acc + (s.financialSummary?.outstandingPayable || 0), 0);
+  const totalPayable = suppliers.reduce(
+    (acc, s) => acc + (Number(s.currentBalance ?? s.financialSummary?.outstandingPayable) || 0),
+    0
+  );
   const activeCount = suppliers.filter((s) => (s.status || "active") === "active").length;
 
   return (
@@ -264,9 +274,14 @@ export default function Suppliers() {
                     </td>
                     <td>{r.taxNumber || "—"}</td>
                     <td>
-                      <b style={{ color: (r.financialSummary?.outstandingPayable || 0) > 0 ? "var(--red)" : "inherit" }}>
-                        ₹{Number(r.financialSummary?.outstandingPayable || 0).toLocaleString("en-IN")}
-                      </b>
+                      {(() => {
+                        const payableAmt = Number(r.currentBalance ?? r.financialSummary?.outstandingPayable) || 0;
+                        return (
+                          <b style={{ color: payableAmt > 0 ? "var(--red)" : "inherit" }}>
+                            ₹{payableAmt.toLocaleString("en-IN")}
+                          </b>
+                        );
+                      })()}
                     </td>
                     <td>{statusPill(r.status || "active")}</td>
                     <td>
@@ -277,7 +292,7 @@ export default function Suppliers() {
                         <button
                           className="btn"
                           style={{ padding: "6px 9px", color: "var(--red)" }}
-                          onClick={() => handleDelete(r._id)}
+                          onClick={() => handleDelete(r._id || r.id)}
                         >
                           ✕
                         </button>
@@ -366,10 +381,11 @@ export default function Suppliers() {
                   />
                 </div>
                 <div className="field">
-                  <label>Phone Number</label>
+                  <label>Phone Number *</label>
                   <input
                     type="tel"
                     maxLength={10}
+                    required
                     value={form.phone}
                     onChange={(e) => {
                       const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 10);
@@ -390,8 +406,20 @@ export default function Suppliers() {
                   <label>Payment Terms (Days)</label>
                   <input
                     type="number"
+                    onWheel={(e) => e.target.blur()}
                     value={form.paymentTerms}
                     onChange={(e) => setForm({ ...form, paymentTerms: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label>Outstanding Payable Amount (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    onWheel={(e) => e.target.blur()}
+                    value={form.outstandingPayable}
+                    onChange={(e) => setForm({ ...form, outstandingPayable: e.target.value === "" ? "" : Math.max(0, Number(e.target.value)) })}
+                    placeholder="₹ 0"
                   />
                 </div>
               </div>
