@@ -158,6 +158,71 @@ export default function Suppliers() {
   );
   const activeCount = suppliers.filter((s) => (s.status || "active") === "active").length;
 
+  const handleExportExcel = () => {
+    const rowsToExport = filteredSuppliers.length > 0 ? filteredSuppliers : suppliers;
+    if (rowsToExport.length === 0) {
+      message.warning("No suppliers available to export.");
+      return;
+    }
+
+    const escapeCsv = (val) => {
+      const str = val === null || val === undefined ? "" : String(val);
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+
+    const headers = [
+      "Supplier ID",
+      "Supplier / Company Name",
+      "Contact Person",
+      "Material Category",
+      "Billing Email",
+      "Phone Number",
+      "GST / Tax Number",
+      "Payment Terms (Days)",
+      "Outstanding Payable (INR)",
+      "Status",
+      "Bank Name",
+      "Account Number",
+      "IFSC Code",
+    ];
+
+    const csvRows = [
+      headers.map(escapeCsv).join(","),
+      ...rowsToExport.map((s, idx) =>
+        [
+          s.supplierId || `SUP-${800 + idx}`,
+          s.companyName || "",
+          s.contactPerson || "",
+          s.category || "Profiles",
+          s.email || "",
+          s.phone || "",
+          s.taxNumber || s.gstNumber || "",
+          s.paymentTerms || 30,
+          Number(s.currentBalance ?? s.financialSummary?.outstandingPayable) || 0,
+          s.status || "active",
+          s.bankDetails?.bankName || "",
+          s.bankDetails?.accountNumber || "",
+          s.bankDetails?.ifscCode || "",
+        ]
+          .map(escapeCsv)
+          .join(",")
+      ),
+    ];
+
+    const blob = new Blob(["\uFEFF" + csvRows.join("\r\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", `suppliers-export-${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    message.success(`Exported ${rowsToExport.length} supplier(s) to Excel CSV.`);
+  };
+
   return (
     <>
       <div className="crumb">
@@ -169,6 +234,9 @@ export default function Suppliers() {
           <p>Manage supplier rates, purchase orders, material deliveries and trade payables.</p>
         </div>
         <div className="actions">
+          <button className="btn" onClick={handleExportExcel}>
+            ⬇ Export Excel
+          </button>
           <button className="btn primary" onClick={() => handleOpenModal()}>
             ＋ Add supplier
           </button>

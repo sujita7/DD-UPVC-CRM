@@ -550,6 +550,8 @@ export default function Invoices() {
         updated[index].total = Math.round(sq * rate * qty * 10) / 10;
       } else if (rate > 0) {
         updated[index].total = Math.round(rate * qty);
+      } else {
+        updated[index].total = 0;
       }
     }
 
@@ -637,11 +639,15 @@ export default function Invoices() {
       const rate = Number(field === "rate" ? value : updated[index].rate) || 0;
       const qty = Number(field === "quantity" ? value : updated[index].quantity) || 1;
 
-      if (m > 0 && rate > 0) {
+      if (rate <= 0) {
+        updated[index].total = 0;
+      } else if (field === "meter" && m > 0) {
         updated[index].total = Math.round(m * rate * qty);
-      } else if (sq > 0 && rate > 0) {
+      } else if (sq > 0) {
         updated[index].total = Math.round(sq * rate * qty);
-      } else if (rate > 0) {
+      } else if (m > 0) {
+        updated[index].total = Math.round(m * rate * qty);
+      } else {
         updated[index].total = Math.round(rate * qty);
       }
     }
@@ -800,7 +806,11 @@ export default function Invoices() {
     if (isSettledOrPaid) {
       resolvedPaidAmount = totalAmount;
     } else if (isPartiallyPaid) {
-      resolvedPaidAmount = Number(form.paidAmount) || 0;
+      resolvedPaidAmount = Math.min(totalAmount, Math.max(0, Number(form.paidAmount) || 0));
+      if (resolvedPaidAmount <= 0) {
+        message.error("Please enter the Amount Already Paid for Partially Paid status.");
+        return;
+      }
     } else {
       resolvedPaidAmount = 0;
     }
@@ -872,9 +882,9 @@ export default function Invoices() {
         await invoiceAPI.create(payload);
         message.success("Invoice created successfully!");
       }
+      await fetchInvoices();
       setViewMode("list");
       setEditingInvoice(null);
-      fetchInvoices();
     } catch (err) {
       message.error(err.response?.data?.message || "Failed to save invoice.");
     }
@@ -914,23 +924,26 @@ export default function Invoices() {
     return current === filter;
   });
 
-  const totalBilled = invoices.reduce((acc, inv) => acc + Number(inv.totalAmount || inv.grandTotal || 0), 0);
-  const totalPaid = invoices.reduce((acc, inv) => {
+  const activeInvoices = invoices.filter(
+    (inv) => (inv.paymentStatus || inv.status || "").toLowerCase().trim() !== "cancelled"
+  );
+  const totalBilled = activeInvoices.reduce((acc, inv) => acc + Number(inv.totalAmount || inv.grandTotal || 0), 0);
+  const totalPaid = activeInvoices.reduce((acc, inv) => {
     const status = (inv.paymentStatus || inv.status || "").toLowerCase().trim();
     const invTotal = Number(inv.totalAmount || inv.grandTotal || 0);
-    const recordedPaid = Number(inv.paidAmount || 0);
+    const recordedPaid = Math.min(invTotal, Math.max(0, Number(inv.paidAmount || 0)));
 
     // 1. Settle or Paid: count full settled amount
     if (isFullySettledOrPaid(status)) {
       return acc + (recordedPaid > 0 ? recordedPaid : invTotal);
     }
 
-    // 2. Partially Paid: only add how much cost is already paid
-    if (isPartiallyPaid(status)) {
+    // 2. Partially Paid (or any non-cancelled invoice with recorded partial payment): add recorded paid amount
+    if (isPartiallyPaid(status) || recordedPaid > 0) {
       return acc + recordedPaid;
     }
 
-    // 3. Due, Unpaid, Draft, Overdue, Cancelled: DO NOT add to Total Collected
+    // 3. Due, Unpaid, Draft, Overdue: DO NOT add to Total Collected
     return acc;
   }, 0);
   const totalDue = Math.max(0, totalBilled - totalPaid);
@@ -1070,6 +1083,17 @@ export default function Invoices() {
                             <b style={{ color: "#0f172a", fontSize: 13 }}>
                               ₹{Number(r.totalAmount || r.grandTotal || 0).toLocaleString("en-IN")}
                             </b>
+                            {isPartiallyPaid(r.paymentStatus || r.status) && Number(r.paidAmount) > 0 && (
+                              <div style={{ fontSize: 11, marginTop: 2 }}>
+                                <span style={{ color: "var(--green)" }}>
+                                  Paid: ₹{Number(r.paidAmount).toLocaleString("en-IN")}
+                                </span>
+                                {" · "}
+                                <span style={{ color: "var(--amber)", fontWeight: 600 }}>
+                                  Due: ₹{Math.max(0, Number(r.totalAmount || r.grandTotal || 0) - Number(r.paidAmount)).toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                            )}
                           </td>
                           <td>{statusPill(r.paymentStatus || r.status || "due")}</td>
                           <td>

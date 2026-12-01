@@ -1,4 +1,5 @@
 import puppeteer from "puppeteer-core";
+import PDFDocument from "pdfkit";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -21,6 +22,12 @@ export function getLogoPath() {
 function getBrowserExecutablePath() {
   const candidates = [
     process.env.CHROME_PATH,
+    process.env.PUPPETEER_EXECUTABLE_PATH,
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/snap/bin/chromium",
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
     "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
@@ -30,6 +37,275 @@ function getBrowserExecutablePath() {
     if (fs.existsSync(p)) return p;
   }
   return null;
+}
+
+/**
+ * Pure-JS PDFKit fallback for environments without Chrome/Edge (e.g. Hostinger shared hosting).
+ */
+function generatePdfWithPdfKit({
+  docTypeLabel = "QUOTATION",
+  docNumber = "",
+  docDate = "",
+  companyTitle = "DD UPVC WINDOWS",
+  companyName = "DD UPVC WINDOWS SYSTEM",
+  companyAddress = "",
+  companyPhone = "",
+  companyEmail = "",
+  companyGstin = "",
+  clientName = "",
+  clientAddress = "",
+  clientCity = "",
+  clientState = "",
+  clientPhone = "",
+  clientEmail = "",
+  clientGst = "",
+  specs = {},
+  windowItems = [],
+  rawMaterials = [],
+  windowSubtotal = 0,
+  rawMaterialSubtotal = 0,
+  grossSubtotal = 0,
+  discountPercent = 0,
+  discountAmt = 0,
+  taxableSubtotal = 0,
+  gstPercent = 18,
+  taxAmount = 0,
+  grandTotal = 0,
+  bank = {},
+  termsList = [],
+}) {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: "A4", margin: 36 });
+    const chunks = [];
+    doc.on("data", (c) => chunks.push(c));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+
+    const fmtRs = (n) => `Rs. ${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
+    const pageW = doc.page.width - 72;
+    const leftX = 36;
+
+    const ensureSpace = (needed = 60) => {
+      if (doc.y + needed > doc.page.height - 40) {
+        doc.addPage();
+      }
+    };
+
+    // Header Banner
+    const logoPath = getLogoPath();
+    const headerTop = doc.y;
+    doc.rect(leftX, headerTop, pageW, 68).fill("#103567");
+    if (logoPath) {
+      try {
+        doc.image(logoPath, leftX + 10, headerTop + 9, { width: 50, height: 50, fit: [50, 50] });
+      } catch {}
+    }
+    const textX = logoPath ? leftX + 70 : leftX + 14;
+    doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(15).text(String(companyName || companyTitle).replace(/\n/g, " "), textX, headerTop + 10, { width: pageW - 210 });
+    doc.font("Helvetica").fontSize(8.5).fillColor("#cbd5e1").text("Authorised fabricator of Prominance uPVC Windows & Door Systems", textX, headerTop + 28, { width: pageW - 210 });
+    const contactLine = [companyAddress, companyPhone ? `Ph: ${companyPhone}` : "", companyEmail].filter(Boolean).join(" | ");
+    if (contactLine) {
+      doc.fontSize(7.5).fillColor("#e2e8f0").text(contactLine, textX, headerTop + 41, { width: pageW - 210 });
+    }
+
+    // Document Badge (Right)
+    doc.fillColor("#38bdf8").font("Helvetica-Bold").fontSize(12).text(docTypeLabel, leftX + pageW - 140, headerTop + 12, { width: 130, align: "right" });
+    doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(9.5).text(`No: ${docNumber}`, leftX + pageW - 140, headerTop + 29, { width: 130, align: "right" });
+    doc.font("Helvetica").fontSize(8.5).text(`Date: ${docDate}`, leftX + pageW - 140, headerTop + 43, { width: 130, align: "right" });
+
+    doc.y = headerTop + 78;
+
+    // Client & Company Meta Box
+    const metaY = doc.y;
+    const halfW = (pageW - 10) / 2;
+    doc.rect(leftX, metaY, halfW, 74).strokeColor("#cbd5e1").lineWidth(0.8).stroke();
+    doc.rect(leftX + halfW + 10, metaY, halfW, 74).strokeColor("#cbd5e1").lineWidth(0.8).stroke();
+
+    doc.fillColor("#103567").font("Helvetica-Bold").fontSize(8.5).text("BILL TO / CLIENT", leftX + 8, metaY + 6);
+    doc.fillColor("#0f172a").font("Helvetica-Bold").fontSize(9.5).text(clientName || "Valued Client", leftX + 8, metaY + 18, { width: halfW - 16 });
+    const clientAddr = [clientAddress, clientCity, clientState].filter(Boolean).join(", ");
+    doc.font("Helvetica").fontSize(8).fillColor("#475569").text(
+      [clientAddr, clientPhone ? `Ph: ${clientPhone}` : "", clientEmail, clientGst ? `GSTIN: ${clientGst}` : ""].filter(Boolean).join("\n"),
+      leftX + 8,
+      metaY + 31,
+      { width: halfW - 16 }
+    );
+
+    const rightX = leftX + halfW + 18;
+    doc.fillColor("#103567").font("Helvetica-Bold").fontSize(8.5).text("SPECIFICATIONS & TAX INFO", rightX, metaY + 6);
+    doc.font("Helvetica").fontSize(8).fillColor("#334155").text(
+      [
+        companyGstin ? `Company GSTIN: ${companyGstin}` : "",
+        specs.series ? `Profile Series: ${specs.series}` : "",
+        specs.glass ? `Glass: ${specs.glass}` : "",
+        specs.sash ? `Sash: ${specs.sash}` : "",
+        specs.mesh ? `Mesh: ${specs.mesh}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      rightX,
+      metaY + 19,
+      { width: halfW - 16 }
+    );
+
+    doc.y = metaY + 84;
+
+    // Helper for simple table rows
+    const drawTable = (title, cols, rows) => {
+      ensureSpace(60);
+      doc.fillColor("#103567").font("Helvetica-Bold").fontSize(9.5).text(title, leftX, doc.y);
+      doc.moveDown(0.3);
+
+      const drawHeader = () => {
+        const y = doc.y;
+        doc.rect(leftX, y, pageW, 18).fill("#f1f5f9");
+        let cx = leftX;
+        cols.forEach((c) => {
+          doc.fillColor("#0f172a").font("Helvetica-Bold").fontSize(7.5).text(c.label, cx + 4, y + 5, {
+            width: c.w - 8,
+            align: c.align || "left",
+          });
+          cx += c.w;
+        });
+        doc.y = y + 18;
+      };
+
+      drawHeader();
+
+      rows.forEach((r) => {
+        ensureSpace(22);
+        if (doc.y === 36) drawHeader();
+        const y = doc.y;
+        let cx = leftX;
+        cols.forEach((c, idx) => {
+          doc.fillColor("#1e293b").font("Helvetica").fontSize(7.5).text(String(r[idx] ?? ""), cx + 4, y + 4, {
+            width: c.w - 8,
+            align: c.align || "left",
+          });
+          cx += c.w;
+        });
+        doc.moveTo(leftX, y + 18).lineTo(leftX + pageW, y + 18).strokeColor("#e2e8f0").lineWidth(0.5).stroke();
+        doc.y = y + 18;
+      });
+      doc.moveDown(0.5);
+    };
+
+    if (windowItems.length > 0) {
+      drawTable(
+        "WINDOW & DOOR MEASUREMENT SCHEDULE",
+        [
+          { label: "#", w: 24, align: "center" },
+          { label: "Design / Description", w: 175 },
+          { label: "W (mm)", w: 50, align: "right" },
+          { label: "H (mm)", w: 50, align: "right" },
+          { label: "Sq.Ft", w: 48, align: "right" },
+          { label: "Qty", w: 34, align: "center" },
+          { label: "Rate", w: 62, align: "right" },
+          { label: "Amount", w: 80, align: "right" },
+        ],
+        windowItems.map((it, idx) => {
+          const sq = Number(it.sqFt || it.area || (it.width && it.height ? (it.width * it.height) / 90900 : 0));
+          const qty = Number(it.quantity) || 1;
+          const amt = Math.round(Number(it.amount || it.total || qty * Number(it.unitPrice || it.rate || 0)) || 0);
+          const rate = Number(it.rate || it.unitPrice || (sq > 0 ? Math.round(amt / (sq * qty)) : 0));
+          return [
+            idx + 1,
+            it.windowType || it.description || "Window Unit",
+            it.width || "-",
+            it.height || "-",
+            sq.toFixed(2),
+            qty,
+            fmtRs(rate),
+            fmtRs(amt),
+          ];
+        })
+      );
+    }
+
+    if (rawMaterials.length > 0) {
+      drawTable(
+        "RAW MATERIALS & PROFILES",
+        [
+          { label: "#", w: 28, align: "center" },
+          { label: "Material / Profile Description", w: 245 },
+          { label: "Meter / SqFt", w: 70, align: "right" },
+          { label: "Qty", w: 40, align: "center" },
+          { label: "Rate", w: 65, align: "right" },
+          { label: "Amount", w: 75, align: "right" },
+        ],
+        rawMaterials.map((rm, idx) => {
+          const mVal = Number(rm.meter || rm.sqFt || 0);
+          const qty = Number(rm.quantity) || 1;
+          const rate = Number(rm.rate || rm.unitPrice || 0);
+          const amt = Math.round(Number(rm.total || qty * rate) || 0);
+          return [idx + 1, rm.description || "Material", mVal > 0 ? mVal.toFixed(2) : "-", qty, fmtRs(rate), fmtRs(amt)];
+        })
+      );
+    }
+
+    // Bank & Summary Row
+    ensureSpace(120);
+    const sumY = doc.y + 4;
+    const bankW = pageW - 220;
+    const totX = leftX + bankW + 12;
+    const totW = 208;
+
+    if (bank && (bank.bankName || bank.accountNumber)) {
+      doc.rect(leftX, sumY, bankW, 86).strokeColor("#cbd5e1").lineWidth(0.8).stroke();
+      doc.fillColor("#103567").font("Helvetica-Bold").fontSize(8.5).text("BANK DETAILS FOR PAYMENT", leftX + 8, sumY + 6);
+      doc.fillColor("#334155").font("Helvetica").fontSize(8).text(
+        [
+          bank.accountHolder ? `A/C Holder: ${bank.accountHolder}` : "",
+          bank.bankName ? `Bank: ${bank.bankName}` : "",
+          bank.accountNumber ? `A/C No: ${bank.accountNumber}` : "",
+          bank.ifscCode ? `IFSC: ${bank.ifscCode}` : "",
+          bank.branch ? `Branch: ${bank.branch}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        leftX + 8,
+        sumY + 20,
+        { width: bankW - 16 }
+      );
+    }
+
+    const summaryLines = [
+      ["Subtotal", fmtRs(grossSubtotal)],
+      ...(discountAmt > 0 ? [[`Discount (${discountPercent}%)`, `- ${fmtRs(discountAmt)}`]] : []),
+      ["Taxable Subtotal", fmtRs(taxableSubtotal)],
+      [`GST (${gstPercent}%)`, fmtRs(taxAmount)],
+    ];
+
+    let sy = sumY;
+    summaryLines.forEach(([lbl, val]) => {
+      doc.fillColor("#475569").font("Helvetica").fontSize(8.5).text(lbl, totX, sy, { width: 115 });
+      doc.fillColor("#0f172a").font("Helvetica-Bold").fontSize(8.5).text(val, totX + 115, sy, { width: totW - 115, align: "right" });
+      sy += 15;
+    });
+
+    doc.rect(totX, sy + 2, totW, 22).fill("#103567");
+    doc.fillColor("#ffffff").font("Helvetica-Bold").fontSize(9.5).text("Grand Total", totX + 8, sy + 7, { width: 95 });
+    doc.text(fmtRs(grandTotal), totX + 100, sy + 7, { width: totW - 108, align: "right" });
+
+    doc.y = Math.max(sumY + 96, sy + 32);
+
+    if (termsList.length > 0) {
+      ensureSpace(60);
+      doc.fillColor("#103567").font("Helvetica-Bold").fontSize(8.5).text("TERMS & CONDITIONS:", leftX, doc.y);
+      doc.moveDown(0.2);
+      termsList.forEach((t, idx) => {
+        ensureSpace(16);
+        doc.fillColor("#475569").font("Helvetica").fontSize(7.5).text(`${idx + 1}. ${t}`, leftX, doc.y, { width: pageW });
+      });
+    }
+
+    ensureSpace(45);
+    const sigY = doc.y + 24;
+    doc.fillColor("#334155").font("Helvetica-Bold").fontSize(8.5).text("Customer Signature", leftX, sigY);
+    doc.text(`For ${companyName}`, leftX + pageW - 200, sigY, { width: 200, align: "right" });
+
+    doc.end();
+  });
 }
 
 /**
@@ -67,9 +343,42 @@ export async function generateDocumentPdfBuffer({
   bank = {},
   termsList = [],
 }) {
+  const params = {
+    docTypeLabel,
+    docNumber,
+    docDate,
+    companyTitle,
+    companyName,
+    companyAddress,
+    companyPhone,
+    companyEmail,
+    companyGstin,
+    clientName,
+    clientAddress,
+    clientCity,
+    clientState,
+    clientPhone,
+    clientEmail,
+    clientGst,
+    specs,
+    windowItems,
+    rawMaterials,
+    windowSubtotal,
+    rawMaterialSubtotal,
+    grossSubtotal,
+    discountPercent,
+    discountAmt,
+    taxableSubtotal,
+    gstPercent,
+    taxAmount,
+    grandTotal,
+    bank,
+    termsList,
+  };
+
   const executablePath = getBrowserExecutablePath();
   if (!executablePath) {
-    throw new Error("Chrome or Edge executable not found for PDF generation.");
+    return await generatePdfWithPdfKit(params);
   }
 
   const totalSqFt = windowItems.reduce((acc, it) => {
@@ -349,23 +658,28 @@ export async function generateDocumentPdfBuffer({
 </html>`;
 
   const userDataDir = path.join(os.tmpdir(), `crm-pdf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    userDataDir,
-    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu"],
-  });
   try {
-    const page = await browser.newPage();
-    await page.setContent(html, { waitUntil: "networkidle0" });
-    const pdfUint8 = await page.pdf({
-      format: "A4",
-      printBackground: true,
-      margin: { top: "10mm", right: "10mm", bottom: "10mm", left: "10mm" },
+    const browser = await puppeteer.launch({
+      executablePath,
+      headless: true,
+      userDataDir,
+      args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu"],
     });
-    return Buffer.from(pdfUint8);
-  } finally {
-    await browser.close();
-    try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+    try {
+      const page = await browser.newPage();
+      await page.setContent(html, { waitUntil: "networkidle0" });
+      const pdfUint8 = await page.pdf({
+        format: "A4",
+        printBackground: true,
+        margin: { top: "10mm", right: "10mm", bottom: "10mm", left: "10mm" },
+      });
+      return Buffer.from(pdfUint8);
+    } finally {
+      await browser.close();
+      try { fs.rmSync(userDataDir, { recursive: true, force: true }); } catch {}
+    }
+  } catch (err) {
+    console.warn("⚠️ Puppeteer PDF generation failed, falling back to PDFKit:", err.message);
+    return await generatePdfWithPdfKit(params);
   }
 }

@@ -116,31 +116,79 @@ export default function Attendance() {
     const fetchHistory = async () => {
       setLoadingHistory(true);
       try {
-        let startDate = null;
-        const endDate = dayjs().format("YYYY-MM-DD");
+        const endDateObj = dayjs().startOf("day");
+        const endDate = endDateObj.format("YYYY-MM-DD");
+        let rangeStartObj = endDateObj;
 
         if (historyRange === "30") {
-          startDate = dayjs().subtract(30, "day").format("YYYY-MM-DD");
+          rangeStartObj = endDateObj.subtract(29, "day");
         } else if (historyRange === "60") {
-          startDate = dayjs().subtract(60, "day").format("YYYY-MM-DD");
+          rangeStartObj = endDateObj.subtract(59, "day");
         } else if (historyRange === "90") {
-          startDate = dayjs().subtract(90, "day").format("YYYY-MM-DD");
+          rangeStartObj = endDateObj.subtract(89, "day");
         } else if (historyRange === "lifetime") {
-          startDate = "2020-01-01"; // Early threshold to cover all joining dates
+          const joinDates = employees
+            .map((e) => (e.joinDate ? dayjs(e.joinDate).startOf("day") : null))
+            .filter((d) => d && d.isValid());
+          rangeStartObj =
+            joinDates.length > 0
+              ? joinDates.reduce((min, d) => (d.isBefore(min) ? d : min), joinDates[0])
+              : endDateObj.subtract(29, "day");
         }
+
+        const startDate = rangeStartObj.format("YYYY-MM-DD");
 
         const res = await attendanceAPI.list({
           startDate,
           endDate,
-          limit: 1000,
+          limit: 5000,
         });
 
         const historyRecords = res.data?.attendance || res.data?.data?.attendance || [];
 
+        const holidaySet = new Set(
+          holidays
+            .map((h) => (h.date ? dayjs(h.date).format("YYYY-MM-DD") : ""))
+            .filter(Boolean)
+        );
+
+        // Deduplicate attendance by (empId, dateYMD) keeping latest record
+        const empRecordsMap = {};
+        employees.forEach((emp) => {
+          empRecordsMap[emp._id] = new Map();
+        });
+
+        historyRecords.forEach((r) => {
+          const rawEmpId = r.employee?._id || r.employee?.id || r.employee;
+          const empObj = employees.find((e) => e._id === rawEmpId || e.employeeId === r.employeeId);
+          if (!empObj) return;
+          const dateKey = typeof r.date === "string" ? r.date.slice(0, 10) : dayjs(r.date).format("YYYY-MM-DD");
+          const existing = empRecordsMap[empObj._id].get(dateKey);
+          if (!existing) {
+            empRecordsMap[empObj._id].set(dateKey, r);
+          } else {
+            const rTime = new Date(r.updatedAt || r.createdAt || 0).getTime();
+            const eTime = new Date(existing.updatedAt || existing.createdAt || 0).getTime();
+            if (rTime >= eTime) empRecordsMap[empObj._id].set(dateKey, r);
+          }
+        });
+
         // Aggregate by employee
         const agg = {};
         employees.forEach((emp) => {
-          agg[emp._id] = {
+          const joinObj = emp.joinDate ? dayjs(emp.joinDate).startOf("day") : null;
+          let effStart = rangeStartObj;
+          if (historyRange === "lifetime" && joinObj && joinObj.isValid()) {
+            effStart = joinObj;
+          } else if (joinObj && joinObj.isValid() && joinObj.isAfter(rangeStartObj)) {
+            effStart = joinObj;
+          }
+          if (effStart.isAfter(endDateObj)) effStart = endDateObj;
+
+          const totalDaysForEmp = Math.max(1, endDateObj.diff(effStart, "day") + 1);
+          const dateMap = empRecordsMap[emp._id] || new Map();
+
+          const summary = {
             present: 0,
             absent: 0,
             halfDay: 0,
@@ -150,26 +198,41 @@ export default function Attendance() {
             overtimeDays: 0,
             overtimeHours: 0,
             totalRecords: 0,
+            totalRangeDays: totalDaysForEmp,
           };
-        });
 
-        historyRecords.forEach((r) => {
-          const empId = r.employee?._id || r.employee;
-          if (agg[empId]) {
-            const st = (r.status || "").toLowerCase();
-            agg[empId].totalRecords++;
-            if (st === "present" || st === "late") agg[empId].present++;
-            else if (st === "absent") agg[empId].absent++;
-            else if (st === "half-day") agg[empId].halfDay++;
-            else if (st.includes("leave")) agg[empId].leave++;
-            else if (st.includes("week-off") || st.includes("weekend")) agg[empId].weekOff++;
-            else if (st.includes("holiday")) agg[empId].holiday++;
+          // Iterate each calendar day in [effStart, endDateObj]
+          for (let i = 0; i < totalDaysForEmp; i++) {
+            const cur = effStart.add(i, "day");
+            const curKey = cur.format("YYYY-MM-DD");
+            const rec = dateMap.get(curKey);
 
-            if (r.overtimeHours && Number(r.overtimeHours) > 0) {
-              agg[empId].overtimeHours += Number(r.overtimeHours);
-              agg[empId].overtimeDays += 1;
+            if (rec) {
+              summary.totalRecords++;
+              const st = (rec.status || "").toLowerCase().replace(/[-_\s]+/g, " ").trim();
+              if (st === "present" || st === "late") summary.present++;
+              else if (st === "absent") summary.absent++;
+              else if (st === "half day") summary.halfDay++;
+              else if (st.includes("leave")) summary.leave++;
+              else if (st.includes("week off") || st.includes("weekend")) summary.weekOff++;
+              else if (st.includes("holiday")) summary.holiday++;
+
+              const ot = Number(rec.overtimeHours) || 0;
+              if (ot > 0) {
+                summary.overtimeHours += ot;
+                summary.overtimeDays += 1;
+              }
+            } else {
+              if (holidaySet.has(curKey)) {
+                summary.holiday++;
+              } else if (cur.day() === 0) {
+                summary.weekOff++;
+              }
             }
           }
+
+          summary.overtimeHours = Math.round(summary.overtimeHours * 10) / 10;
+          agg[emp._id] = summary;
         });
 
         setHistorySummary(agg);
@@ -183,7 +246,7 @@ export default function Attendance() {
     if (employees.length > 0) {
       fetchHistory();
     }
-  }, [historyRange, employees]);
+  }, [historyRange, employees, holidays]);
 
   const isSunday = dayjs(selectedDate).day() === 0;
   const currentHoliday = holidays.find(
@@ -254,13 +317,15 @@ export default function Attendance() {
     };
 
     // Calculate total calendar days in the selected range for this employee
-    let totalRangeDays = 30;
-    if (historyRange === "30") totalRangeDays = 30;
-    else if (historyRange === "60") totalRangeDays = 60;
-    else if (historyRange === "90") totalRangeDays = 90;
-    else if (historyRange === "lifetime") {
-      const join = emp.joinDate ? dayjs(emp.joinDate) : dayjs().subtract(30, "day");
-      totalRangeDays = Math.max(1, dayjs().diff(join, "day") + 1);
+    let totalRangeDays = summary.totalRangeDays || 30;
+    if (!summary.totalRangeDays) {
+      if (historyRange === "30") totalRangeDays = 30;
+      else if (historyRange === "60") totalRangeDays = 60;
+      else if (historyRange === "90") totalRangeDays = 90;
+      else if (historyRange === "lifetime") {
+        const join = emp.joinDate ? dayjs(emp.joinDate) : dayjs().subtract(29, "day");
+        totalRangeDays = Math.max(1, dayjs().diff(join, "day") + 1);
+      }
     }
 
     return {
@@ -474,13 +539,14 @@ export default function Attendance() {
     message.info(`Set all employees to ${targetStatus} (09:00 - 18:00)`);
   };
 
-  // Stats calculation
+  // Stats calculation (normalize hyphens/case so paid-leave, unpaid-leave, half-day, etc. all count accurately)
+  const normStatus = (val) => (val || "").toLowerCase().replace(/[-_\s]+/g, " ").trim();
   const presentCount = tableData.filter((r) =>
-    ["Present", "Late", "Half day"].includes(r.status)
+    ["present", "late", "half day"].includes(normStatus(r.status))
   ).length;
-  const absentCount = tableData.filter((r) => r.status === "Absent").length;
+  const absentCount = tableData.filter((r) => normStatus(r.status) === "absent").length;
   const leaveCount = tableData.filter((r) =>
-    ["Paid leave", "Unpaid leave", "Leave", "On leave"].includes(r.status)
+    ["paid leave", "unpaid leave", "leave", "on leave"].includes(normStatus(r.status))
   ).length;
 
   return (

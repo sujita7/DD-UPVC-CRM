@@ -928,7 +928,13 @@ export default function Quotations() {
     return (q.status || "draft").toLowerCase() === statusFilter.toLowerCase();
   });
 
-  const totalPipeline = quotations.reduce((acc, q) => acc + (Number(q.totalAmount) || 0), 0);
+  const activePipelineQuotations = quotations.filter(
+    (q) => (q.status || "").toLowerCase() !== "rejected"
+  );
+  const totalPipeline = activePipelineQuotations.reduce(
+    (acc, q) => acc + (Number(q.totalAmount) || 0),
+    0
+  );
   const convertedQuotationsCount = quotations.filter(
     (q) => q.status === "converted" || q.status === "approved"
   ).length;
@@ -1867,7 +1873,7 @@ export default function Quotations() {
             <span className="staticon">₹</span>
           </div>
           <strong>
-            ₹{(quotations.length ? Math.round(totalPipeline / quotations.length) : 0).toLocaleString("en-IN")}
+            ₹{(activePipelineQuotations.length ? Math.round(totalPipeline / activePipelineQuotations.length) : 0).toLocaleString("en-IN")}
           </strong>
           <span className="trend">Per active proposal</span>
         </div>

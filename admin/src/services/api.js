@@ -90,6 +90,9 @@ export const authAPI = {
   me: () => api.get("/me"),
   updateProfile: (data) => api.put("/me", data),
   changePassword: (data) => api.post("/auth/change-password", data),
+  forgotPassword: (data) => api.post("/auth/forgot-password", data),
+  verifyResetOtp: (data) => api.post("/auth/verify-reset-otp", data),
+  resetPassword: (data) => api.post("/auth/reset-password", data),
 };
 
 // Dashboard

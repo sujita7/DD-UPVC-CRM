@@ -53,42 +53,35 @@ router.get("/api/expenses", requireAuth, async (req, res, next) => {
       const amt = Number(exp.amount) || 0;
       totalAmount += amt;
 
+      const rawExpDate = exp.expenseDate ? String(exp.expenseDate).slice(0, 10) : "";
       const d = exp.expenseDate ? new Date(exp.expenseDate) : null;
       const c = exp.createdAt ? new Date(exp.createdAt) : null;
 
-      // Check if expense is for this month (by expenseDate or createdAt)
-      if (d && !isNaN(d.getTime())) {
-        if (
-          (d.getFullYear() === currentYear && d.getMonth() === currentMonth) ||
-          (d.getUTCFullYear() === currentYear && d.getUTCMonth() === currentMonth)
-        ) {
+      // Check if expense is for this month (strictly by expenseDate; fallback to createdAt only if expenseDate missing)
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawExpDate)) {
+        if (rawExpDate.slice(0, 7) === todayLocalYMD.slice(0, 7)) {
+          thisMonthAmount += amt;
+        }
+      } else if (d && !isNaN(d.getTime())) {
+        if (d.getFullYear() === currentYear && d.getMonth() === currentMonth) {
           thisMonthAmount += amt;
         }
       } else if (c && !isNaN(c.getTime())) {
-        if (
-          (c.getFullYear() === currentYear && c.getMonth() === currentMonth) ||
-          (c.getUTCFullYear() === currentYear && c.getUTCMonth() === currentMonth)
-        ) {
+        if (c.getFullYear() === currentYear && c.getMonth() === currentMonth) {
           thisMonthAmount += amt;
         }
       }
 
-      // Check if expense was created today or dated today
+      // Check if expense is dated today (strictly by expenseDate; fallback to createdAt only if expenseDate missing)
       let isToday = false;
-      if (d && !isNaN(d.getTime())) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawExpDate)) {
+        isToday = rawExpDate === todayLocalYMD;
+      } else if (d && !isNaN(d.getTime())) {
         const dLocalYMD = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-        const dISO = d.toISOString().slice(0, 10);
-        if (dLocalYMD === todayLocalYMD || dISO === todayISO || dISO === todayLocalYMD) {
-          isToday = true;
-        }
-      }
-
-      if (!isToday && c && !isNaN(c.getTime())) {
+        isToday = dLocalYMD === todayLocalYMD;
+      } else if (c && !isNaN(c.getTime())) {
         const cLocalYMD = `${c.getFullYear()}-${String(c.getMonth() + 1).padStart(2, "0")}-${String(c.getDate()).padStart(2, "0")}`;
-        const cISO = c.toISOString().slice(0, 10);
-        if (cLocalYMD === todayLocalYMD || cISO === todayISO || cISO === todayLocalYMD) {
-          isToday = true;
-        }
+        isToday = cLocalYMD === todayLocalYMD;
       }
 
       if (isToday) {

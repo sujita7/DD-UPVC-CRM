@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { Router } from "express";
 import { env } from "../config/env.js";
 import { requireAuth } from "../middleware/auth.js";
@@ -9,9 +10,43 @@ import {
   refreshSession,
   changePassword,
 } from "../services/authService.js";
-import { Admin } from "../models/index.js";
+import { sendPasswordResetOtpEmail } from "../services/emailService.js";
+import { Admin, CompanySettings } from "../models/index.js";
 
 const router = Router();
+const passwordResetOtpStore = new Map();
+
+function hashOtp(otp) {
+  return crypto.createHash("sha256").update(String(otp)).digest("hex");
+}
+
+async function resolveResetTargetAdmin(email) {
+  const activeAdmins = await Admin.find({ status: "active" }).lean();
+  const direct = activeAdmins.find((a) => String(a.email || "").trim().toLowerCase() === email);
+  if (direct) {
+    return { adminId: direct._id || direct.id, name: direct.name, sendTo: email };
+  }
+
+  // Fallback: if the user enters the configured business / SMTP email (when default admin@crm.com is seeded)
+  const allowedEmails = new Set();
+  const smtpUser = String(process.env.SMTP_USER || env.smtpUser || "").trim().toLowerCase();
+  if (smtpUser) allowedEmails.add(smtpUser);
+
+  try {
+    const settingsList = await CompanySettings.find({}).lean();
+    for (const s of settingsList) {
+      if (s.email) allowedEmails.add(String(s.email).trim().toLowerCase());
+      if (s.businessEmail) allowedEmails.add(String(s.businessEmail).trim().toLowerCase());
+    }
+  } catch (e) {}
+
+  if (allowedEmails.has(email) && activeAdmins.length > 0) {
+    const primary = activeAdmins.find((a) => a.role === "superadmin") || activeAdmins[0];
+    return { adminId: primary._id || primary.id, name: primary.name, sendTo: email };
+  }
+
+  return null;
+}
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Cookie Helpers
@@ -134,6 +169,166 @@ router.post("/api/auth/logout-all", requireAuth, async (req, res, next) => {
     await logoutAll({ adminId: req.admin._id });
     clearRefreshCookie(res, req);
     return res.json({ ok: true, message: "Logged out from all devices." });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * POST /api/auth/forgot-password
+ * Send a 6-digit OTP to the admin's email address
+ */
+router.post("/api/auth/forgot-password", authRateLimit, async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ error: "VALIDATION_ERROR", message: "Email address is required." });
+    }
+
+    const target = await resolveResetTargetAdmin(email);
+    if (!target) {
+      return res.status(404).json({
+        error: "NOT_FOUND",
+        message: "No active account found with this email address.",
+      });
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    passwordResetOtpStore.set(email, {
+      adminId: target.adminId,
+      otpHash: hashOtp(otp),
+      expiresAt: Date.now() + 10 * 60 * 1000,
+      attempts: 0,
+      verified: false,
+      resetToken: null,
+      resetExpiresAt: 0,
+    });
+
+    const mailRes = await sendPasswordResetOtpEmail({
+      emailTo: target.sendTo,
+      name: target.name,
+      otp,
+    });
+
+    if (!mailRes.sent) {
+      passwordResetOtpStore.delete(email);
+      return res.status(500).json({
+        error: "EMAIL_FAILED",
+        message:
+          mailRes.reason === "SMTP_NOT_CONFIGURED"
+            ? "SMTP email is not configured on the server."
+            : "Failed to send OTP email. Please try again.",
+      });
+    }
+
+    return res.json({
+      ok: true,
+      message: "A 6-digit OTP has been sent to your email address.",
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * POST /api/auth/verify-reset-otp
+ * Verify the 6-digit OTP sent to email
+ */
+router.post("/api/auth/verify-reset-otp", authRateLimit, async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const otp = String(req.body?.otp || "").trim();
+
+    if (!email || !otp) {
+      return res.status(400).json({ error: "VALIDATION_ERROR", message: "Email and OTP are required." });
+    }
+
+    const entry = passwordResetOtpStore.get(email);
+    if (!entry) {
+      return res.status(400).json({ error: "INVALID_OTP", message: "No active OTP request found. Please request a new OTP." });
+    }
+
+    if (Date.now() > entry.expiresAt) {
+      passwordResetOtpStore.delete(email);
+      return res.status(400).json({ error: "OTP_EXPIRED", message: "OTP has expired. Please request a new OTP." });
+    }
+
+    if (entry.attempts >= 5) {
+      passwordResetOtpStore.delete(email);
+      return res.status(429).json({ error: "TOO_MANY_ATTEMPTS", message: "Too many invalid attempts. Please request a new OTP." });
+    }
+
+    if (hashOtp(otp) !== entry.otpHash) {
+      entry.attempts += 1;
+      return res.status(400).json({ error: "INVALID_OTP", message: "Invalid OTP. Please check and try again." });
+    }
+
+    const resetToken = crypto.randomBytes(24).toString("hex");
+    entry.verified = true;
+    entry.resetToken = resetToken;
+    entry.resetExpiresAt = Date.now() + 10 * 60 * 1000;
+
+    return res.json({
+      ok: true,
+      resetToken,
+      message: "OTP verified successfully. You can now set a new password.",
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+/**
+ * POST /api/auth/reset-password
+ * Reset password after OTP verification
+ */
+router.post("/api/auth/reset-password", authRateLimit, async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const resetToken = String(req.body?.resetToken || "").trim();
+    const newPassword = String(req.body?.newPassword || "");
+
+    if (!email || !resetToken || !newPassword) {
+      return res.status(400).json({
+        error: "VALIDATION_ERROR",
+        message: "Email, verification token, and new password are required.",
+      });
+    }
+
+    if (newPassword.length < 8) {
+      return res.status(400).json({
+        error: "VALIDATION_ERROR",
+        message: "New password must be at least 8 characters.",
+      });
+    }
+
+    const entry = passwordResetOtpStore.get(email);
+    if (!entry || !entry.verified || entry.resetToken !== resetToken || Date.now() > entry.resetExpiresAt) {
+      return res.status(400).json({
+        error: "INVALID_RESET_TOKEN",
+        message: "OTP verification expired or invalid. Please request a new OTP.",
+      });
+    }
+
+    const admin = entry.adminId
+      ? await Admin.findById(entry.adminId)
+      : await Admin.findOne({ email });
+    if (!admin || admin.status !== "active") {
+      return res.status(404).json({ error: "NOT_FOUND", message: "Admin account not found." });
+    }
+
+    admin.password = newPassword;
+    admin.refreshTokens = [];
+    admin.sessionVersion = (Number(admin.sessionVersion) || 1) + 1;
+    admin.passwordChangedAt = new Date();
+    await admin.save();
+
+    passwordResetOtpStore.delete(email);
+
+    return res.json({
+      ok: true,
+      message: "Password reset successfully. Please sign in with your new password.",
+    });
   } catch (error) {
     return next(error);
   }

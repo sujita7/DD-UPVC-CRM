@@ -435,14 +435,25 @@ router.post("/api/payroll/generate-bulk", requireAuth, async (req, res, next) =>
 
         const workingDaysInMonth = Math.max(1, daysInMonth - sundaysCount - holidayCount);
 
+        const isExplicitUnpaid = (r) => {
+          if (r.status === "unpaid-leave") return true;
+          if (r.status === "absent") {
+            const reasonStr = `${r.notes || ""} ${r.leaveDetails?.reason || ""}`.toLowerCase();
+            if (reasonStr.includes("unpaid")) return true;
+          }
+          return false;
+        };
+
         const presentCount = attendanceRecords.filter((r) => ["present", "late"].includes(r.status)).length;
-        const absentCount = attendanceRecords.filter((r) => r.status === "absent" || r.status === "unpaid-leave").length;
+        const explicitUnpaidDays = attendanceRecords.filter(isExplicitUnpaid).length;
         const halfDaysCount = attendanceRecords.filter((r) => r.status === "half-day").length;
+        const regularAbsentDays =
+          attendanceRecords.filter((r) => r.status === "absent" && !isExplicitUnpaid(r)).length + (halfDaysCount * 0.5);
         const paidLeaveCount = attendanceRecords.filter((r) => ["paid-leave", "on-leave", "leave"].includes(r.status)).length;
         const lateDaysCount = attendanceRecords.filter((r) => r.status === "late").length;
         const overtimeHoursCount = attendanceRecords.reduce((sum, r) => sum + (Number(r.overtimeHours) || 0), 0);
 
-        const totalAbsent = absentCount + (halfDaysCount * 0.5);
+        const totalAbsent = explicitUnpaidDays + regularAbsentDays;
 
         const attendanceSummary = {
           totalWorkingDays: workingDaysInMonth,
@@ -463,17 +474,18 @@ router.post("/api/payroll/generate-bulk", requireAuth, async (req, res, next) =>
 
         // Effective allowed paid leaves
         const profilePaidLeaves = Number(emp.paidLeaves !== undefined && emp.paidLeaves !== null ? emp.paidLeaves : 0);
-        const effectivePaidLeaves = Math.max(profilePaidLeaves, paidLeaveCount);
+        const remainingProfileLeaves = Math.max(0, profilePaidLeaves - paidLeaveCount);
 
-        // Deduct excess absent days * 1-day salary
-        const excessAbsentDays = Math.max(0, totalAbsent - effectivePaidLeaves);
+        // Explicit unpaid leaves are always deducted; regular absents only deduct beyond remaining paid leaves
+        const paidAbsentDays = Math.min(regularAbsentDays, remainingProfileLeaves);
+        const excessRegularAbsent = Math.max(0, regularAbsentDays - remainingProfileLeaves);
+        const excessAbsentDays = explicitUnpaidDays + excessRegularAbsent;
         const absentDeduction = Math.round(excessAbsentDays * oneDaySalary);
 
         // Overtime addition = overtime hours * 1-hour salary
         const overtimePay = Math.round(overtimeHoursCount * oneHourSalary);
 
         // Payable days till today = present + paid leaves used
-        const paidAbsentDays = Math.min(totalAbsent, Math.max(0, profilePaidLeaves - paidLeaveCount));
         const payableDays = presentCount + (halfDaysCount * 0.5) + paidLeaveCount + paidAbsentDays;
         const earnedTillToday = Math.round(payableDays * oneDaySalary) + overtimePay;
 

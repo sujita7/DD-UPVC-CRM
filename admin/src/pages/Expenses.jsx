@@ -87,32 +87,30 @@ export default function Expenses() {
         const amt = Number(exp.amount) || 0;
         clientTotal += amt;
 
-        const expYMD = exp.expenseDate ? dayjs(exp.expenseDate).format("YYYY-MM-DD") : "";
-        const createdYMD = exp.createdAt ? dayjs(exp.createdAt).format("YYYY-MM-DD") : "";
+        const rawExp = exp.expenseDate ? String(exp.expenseDate).slice(0, 10) : "";
+        const expYMD = /^\d{4}-\d{2}-\d{2}$/.test(rawExp)
+          ? rawExp
+          : exp.expenseDate
+          ? dayjs(exp.expenseDate).format("YYYY-MM-DD")
+          : exp.createdAt
+          ? dayjs(exp.createdAt).format("YYYY-MM-DD")
+          : "";
 
-        if (expYMD === todayYMD || createdYMD === todayYMD) {
+        if (expYMD === todayYMD) {
           clientToday += amt;
         }
 
-        if (expYMD.startsWith(thisMonthYM) || createdYMD.startsWith(thisMonthYM)) {
+        if (expYMD.startsWith(thisMonthYM)) {
           clientThisMonth += amt;
         }
       });
 
-      if (res.data?.stats) {
-        setStats({
-          ...res.data.stats,
-          todayAmount: Math.max(res.data.stats.todayAmount || 0, clientToday),
-          thisMonthAmount: Math.max(res.data.stats.thisMonthAmount || 0, clientThisMonth),
-        });
-      } else {
-        setStats({
-          totalAmount: clientTotal,
-          thisMonthAmount: clientThisMonth,
-          todayAmount: clientToday,
-          count: loadedExpenses.length,
-        });
-      }
+      setStats({
+        totalAmount: res.data?.stats?.totalAmount ?? clientTotal,
+        thisMonthAmount: clientThisMonth,
+        todayAmount: clientToday,
+        count: res.data?.stats?.count ?? loadedExpenses.length,
+      });
     } catch (err) {
       console.error("Failed to fetch expenses:", err);
       message.error("Failed to load expenses list.");

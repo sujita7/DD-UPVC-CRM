@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { useNavigate, Navigate } from "react-router-dom";
+import React, { useState, useEffect } from "react";
+import { useNavigate, Navigate, Link } from "react-router-dom";
 import { BusyIndicator } from "@ui5/webcomponents-react/BusyIndicator";
 import { Input as Ui5Input } from "@ui5/webcomponents-react/Input";
 import { Button as Ui5Button } from "@ui5/webcomponents-react/Button";
@@ -8,13 +8,20 @@ import { MessageStrip as Ui5MessageStrip } from "@ui5/webcomponents-react/Messag
 import { useAuth } from "../context/AuthContext";
 
 export default function Login() {
-  const [email, setEmail] = useState("admin@crm.com");
-  const [password, setPassword] = useState("Admin@123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(true);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const { login, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setEmail("");
+      setPassword("");
+    }
+  }, [isAuthenticated]);
 
   if (isAuthenticated) {
     return <Navigate to="/dashboard" replace />;
@@ -64,6 +71,7 @@ export default function Login() {
     >
       <form
         onSubmit={handleSubmit}
+        autoComplete="off"
         style={{
           position: "relative",
           width: "min(32rem, calc(100vw - 2rem))",
@@ -135,9 +143,10 @@ export default function Login() {
                 Email or Username
               </span>
               <Ui5Input
+                name="crm_login_email"
                 value={email}
                 onInput={(e) => setEmail(e.target.value)}
-                placeholder="admin@crm.com"
+                placeholder="Enter your email"
                 style={{ width: "100%" }}
                 required
               />
@@ -148,6 +157,7 @@ export default function Login() {
                 Password
               </span>
               <Ui5Input
+                name="crm_login_password"
                 type="Password"
                 value={password}
                 onInput={(e) => setPassword(e.target.value)}
@@ -157,12 +167,24 @@ export default function Login() {
               />
             </div>
 
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
               <Ui5CheckBox
                 text="Remember me on this workstation"
                 checked={remember}
                 onChange={(e) => setRemember(e.target.checked)}
               />
+              <Link
+                to="/forgot-password"
+                style={{
+                  fontSize: "0.82rem",
+                  fontWeight: 600,
+                  color: "#0a6ed1",
+                  textDecoration: "none",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                Forgot Password?
+              </Link>
             </div>
 
             <div style={{ marginTop: "1rem" }}>

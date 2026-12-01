@@ -1095,3 +1095,52 @@ export async function sendSalaryNotificationEmail({ emailTo, subject, messageTex
     return { sent: false, error: err.message };
   }
 }
+
+export async function sendPasswordResetOtpEmail({ emailTo, name, otp }) {
+  try {
+    const mailer = getTransporter();
+    const user = process.env.SMTP_USER || env.smtpUser;
+    if (!mailer || !user) {
+      console.warn("⚠️ SMTP credentials not configured in .env (SMTP_USER / SMTP_PASS). OTP email not dispatched.");
+      return { sent: false, reason: "SMTP_NOT_CONFIGURED" };
+    }
+
+    const html = `
+      <!DOCTYPE html>
+      <html>
+      <head><meta charset="utf-8" /></head>
+      <body style="font-family: Arial, sans-serif; color: #1e293b; background-color: #f8fafc; margin: 0; padding: 20px;">
+        <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden;">
+          <div style="background: #103567; color: #ffffff; padding: 20px 24px; text-align: center;">
+            <h1 style="margin: 0; font-size: 20px; letter-spacing: 0.5px; color: #ffffff;">DD UPVC CRM</h1>
+            <p style="margin: 4px 0 0; font-size: 12px; color: #cbd5e1;">Password Reset Verification</p>
+          </div>
+          <div style="padding: 24px; font-size: 14px; line-height: 1.6;">
+            <p style="margin: 0 0 12px;">Hello <b>${name || "Admin"}</b>,</p>
+            <p style="margin: 0 0 16px;">Use the following 6-digit One-Time Password (OTP) to reset your DD UPVC CRM password:</p>
+            <div style="background: #f1f5f9; border: 1px dashed #103567; border-radius: 8px; padding: 16px; text-align: center; margin: 16px 0;">
+              <span style="font-size: 28px; font-weight: 800; letter-spacing: 6px; color: #103567;">${otp}</span>
+            </div>
+            <p style="margin: 0 0 8px; font-size: 13px; color: #475569;">This OTP is valid for <b>10 minutes</b>. Do not share it with anyone.</p>
+            <p style="margin: 0; font-size: 12px; color: #64748b;">If you did not request a password reset, you can safely ignore this email.</p>
+          </div>
+        </div>
+      </body>
+      </html>
+    `;
+
+    const info = await mailer.sendMail({
+      from: `"DD UPVC CRM" <${user}>`,
+      to: emailTo,
+      subject: "DD UPVC CRM — Password Reset OTP",
+      text: `Your DD UPVC CRM password reset OTP is ${otp}. It is valid for 10 minutes.`,
+      html,
+    });
+
+    console.log(`✉️ Password reset OTP email dispatched to ${emailTo} (MessageId: ${info.messageId})`);
+    return { sent: true, messageId: info.messageId };
+  } catch (err) {
+    console.error("❌ Failed to send password reset OTP email:", err.message);
+    return { sent: false, error: err.message };
+  }
+}
