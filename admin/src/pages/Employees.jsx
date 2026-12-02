@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { App } from "antd";
 import { employeeAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 
 function pillColor(s) {
   const x = (s || "").toLowerCase();
@@ -271,6 +272,46 @@ export default function Employees() {
           <p>Employee records, departments, documents, contracts and salary structures.</p>
         </div>
         <div className="actions">
+          <button
+            className="btn"
+            onClick={() => {
+              const rowsToExport = filteredEmployees.length > 0 ? filteredEmployees : employees;
+              if (rowsToExport.length === 0) {
+                message.warning("No employees available to export.");
+                return;
+              }
+              const headers = [
+                "Employee ID",
+                "First Name",
+                "Last Name",
+                "Email",
+                "Phone",
+                "Department",
+                "Designation",
+                "Employment Type",
+                "Monthly Base Salary (INR)",
+                "Paid Leaves",
+                "Status",
+              ];
+              const rows = rowsToExport.map((e) => [
+                e.employeeId || "",
+                e.firstName || "",
+                e.lastName || "",
+                e.email || "",
+                e.phone || "",
+                e.department || "",
+                e.designation || "",
+                e.employmentType || "full-time",
+                Number(e.baseSalary || e.salary?.basic || e.salary?.grossSalary || 0),
+                Number(e.paidLeaves || 0),
+                e.status || "active",
+              ]);
+              downloadExcelCsv(`employees-export-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+              message.success(`Exported ${rowsToExport.length} employee(s) to Excel CSV.`);
+            }}
+          >
+            ⬇ Export Excel
+          </button>
           <button className="btn primary" onClick={openCreate}>
             ＋ Add employee
           </button>

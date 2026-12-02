@@ -156,6 +156,71 @@ export default function Customers() {
   const totalOutstanding = customers.reduce((acc, c) => acc + (c.financialSummary?.outstandingBalance || 0), 0);
   const activeCount = customers.filter((c) => (c.status || "active") === "active").length;
 
+  const handleExportExcel = () => {
+    const rowsToExport = filteredCustomers.length > 0 ? filteredCustomers : customers;
+    if (rowsToExport.length === 0) {
+      message.warning("No customers available to export.");
+      return;
+    }
+
+    const escapeCsv = (val) => {
+      const str = val === null || val === undefined ? "" : String(val);
+      return `"${str.replace(/"/g, '""')}"`;
+    };
+
+    const headers = [
+      "Customer ID",
+      "Company / Customer Name",
+      "Contact Person",
+      "Billing Email",
+      "Phone Number",
+      "GST / Tax ID",
+      "Street Address",
+      "City",
+      "State",
+      "Total Invoiced (INR)",
+      "Total Paid (INR)",
+      "Outstanding Dues (INR)",
+      "Status",
+    ];
+
+    const csvRows = [
+      headers.map(escapeCsv).join(","),
+      ...rowsToExport.map((c, idx) =>
+        [
+          c.customerId || `CUS-${1000 + idx}`,
+          c.companyName || c.name || "",
+          c.contactPerson || "",
+          c.email || "",
+          c.phone || "",
+          c.taxNumber || c.gstNumber || "",
+          c.address?.street || "",
+          c.address?.city || "",
+          c.address?.state || "",
+          Number(c.financialSummary?.totalInvoiced) || 0,
+          Number(c.financialSummary?.totalPaid) || 0,
+          Number(c.financialSummary?.outstandingBalance) || 0,
+          c.status || "active",
+        ]
+          .map(escapeCsv)
+          .join(",")
+      ),
+    ];
+
+    const blob = new Blob(["\uFEFF" + csvRows.join("\r\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", `customers-export-${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    message.success(`Exported ${rowsToExport.length} customer(s) to Excel CSV.`);
+  };
+
   return (
     <>
       <div className="crumb">
@@ -167,6 +232,9 @@ export default function Customers() {
           <p>Manage leads, customer profiles, site visits, invoices and receivables ledger.</p>
         </div>
         <div className="actions">
+          <button className="btn" onClick={handleExportExcel}>
+            ⬇ Export Excel
+          </button>
           <button className="btn primary" onClick={() => handleOpenModal()}>
             ＋ Add customer
           </button>

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { invoiceAPI, customerAPI, productAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 import ProformaInvoiceTemplate from "../components/ProformaInvoiceTemplate";
 import { UPVC_WINDOW_DESIGNS, WINDOW_DESIGN_CATEGORIES } from "../data/windowDesigns";
 
@@ -1259,6 +1260,40 @@ export default function Proforma() {
     );
   }
 
+  const handleExportExcel = () => {
+    const rowsToExport = filteredProformas.length > 0 ? filteredProformas : proformas;
+    if (rowsToExport.length === 0) {
+      message.warning("No proforma invoices available to export.");
+      return;
+    }
+    const headers = [
+      "Proforma No",
+      "Client",
+      "Phone / Email",
+      "Issue Date",
+      "Due Date",
+      "Subtotal (INR)",
+      "Discount %",
+      "GST (INR)",
+      "Total Amount (INR)",
+      "Status",
+    ];
+    const rows = rowsToExport.map((r, i) => [
+      r.invoiceNumber || `PI-${1001 + i}`,
+      r.customerSnapshot?.companyName || r.customerSnapshot?.name || r.customer?.companyName || "Client",
+      r.customerSnapshot?.phone || r.customerSnapshot?.email || r.customer?.email || "",
+      r.invoiceDate ? dayjs(r.invoiceDate).format("DD MMM YYYY") : "",
+      r.dueDate ? dayjs(r.dueDate).format("DD MMM YYYY") : "",
+      Number(r.subtotal) || 0,
+      Number(r.discountPercentage ?? r.discountValue) || 0,
+      Number(r.taxAmount) || 0,
+      Number(r.totalAmount || r.grandTotal) || 0,
+      r.paymentStatus || r.status || "due",
+    ]);
+    downloadExcelCsv(`proforma-invoices-export-${dayjs().format("YYYY-MM-DD")}.csv`, headers, rows);
+    message.success(`Exported ${rowsToExport.length} proforma invoice(s) to Excel CSV.`);
+  };
+
   return (
     <>
       <div className="crumb">
@@ -1270,6 +1305,9 @@ export default function Proforma() {
           <p>DD UPVC Windows standard fabrication quotations, measurement calculations &amp; client proformas.</p>
         </div>
         <div className="actions">
+          <button className="btn" onClick={handleExportExcel}>
+            ⬇ Export Excel
+          </button>
           <button className="btn primary" onClick={handleOpenCreateModal}>
             ＋ Create proforma
           </button>

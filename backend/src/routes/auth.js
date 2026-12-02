@@ -15,37 +15,17 @@ import { Admin, CompanySettings } from "../models/index.js";
 
 const router = Router();
 const passwordResetOtpStore = new Map();
+const FIXED_RESET_EMAIL = "ddupvcwindowssystems@gmail.com";
 
 function hashOtp(otp) {
   return crypto.createHash("sha256").update(String(otp)).digest("hex");
 }
 
-async function resolveResetTargetAdmin(email) {
+async function resolvePrimaryActiveAdmin() {
   const activeAdmins = await Admin.find({ status: "active" }).lean();
-  const direct = activeAdmins.find((a) => String(a.email || "").trim().toLowerCase() === email);
-  if (direct) {
-    return { adminId: direct._id || direct.id, name: direct.name, sendTo: email };
-  }
-
-  // Fallback: if the user enters the configured business / SMTP email (when default admin@crm.com is seeded)
-  const allowedEmails = new Set();
-  const smtpUser = String(process.env.SMTP_USER || env.smtpUser || "").trim().toLowerCase();
-  if (smtpUser) allowedEmails.add(smtpUser);
-
-  try {
-    const settingsList = await CompanySettings.find({}).lean();
-    for (const s of settingsList) {
-      if (s.email) allowedEmails.add(String(s.email).trim().toLowerCase());
-      if (s.businessEmail) allowedEmails.add(String(s.businessEmail).trim().toLowerCase());
-    }
-  } catch (e) {}
-
-  if (allowedEmails.has(email) && activeAdmins.length > 0) {
-    const primary = activeAdmins.find((a) => a.role === "superadmin") || activeAdmins[0];
-    return { adminId: primary._id || primary.id, name: primary.name, sendTo: email };
-  }
-
-  return null;
+  if (activeAdmins.length === 0) return null;
+  const primary = activeAdmins.find((a) => a.role === "superadmin") || activeAdmins[0];
+  return { adminId: primary._id || primary.id, name: primary.name, sendTo: FIXED_RESET_EMAIL };
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -176,25 +156,20 @@ router.post("/api/auth/logout-all", requireAuth, async (req, res, next) => {
 
 /**
  * POST /api/auth/forgot-password
- * Send a 6-digit OTP to the admin's email address
+ * Automatically send a 6-digit OTP to FIXED_RESET_EMAIL
  */
 router.post("/api/auth/forgot-password", authRateLimit, async (req, res, next) => {
   try {
-    const email = String(req.body?.email || "").trim().toLowerCase();
-    if (!email) {
-      return res.status(400).json({ error: "VALIDATION_ERROR", message: "Email address is required." });
-    }
-
-    const target = await resolveResetTargetAdmin(email);
+    const target = await resolvePrimaryActiveAdmin();
     if (!target) {
       return res.status(404).json({
         error: "NOT_FOUND",
-        message: "No active account found with this email address.",
+        message: "No active admin account found.",
       });
     }
 
     const otp = String(crypto.randomInt(100000, 1000000));
-    passwordResetOtpStore.set(email, {
+    passwordResetOtpStore.set(FIXED_RESET_EMAIL, {
       adminId: target.adminId,
       otpHash: hashOtp(otp),
       expiresAt: Date.now() + 10 * 60 * 1000,
@@ -205,13 +180,13 @@ router.post("/api/auth/forgot-password", authRateLimit, async (req, res, next) =
     });
 
     const mailRes = await sendPasswordResetOtpEmail({
-      emailTo: target.sendTo,
+      emailTo: FIXED_RESET_EMAIL,
       name: target.name,
       otp,
     });
 
     if (!mailRes.sent) {
-      passwordResetOtpStore.delete(email);
+      passwordResetOtpStore.delete(FIXED_RESET_EMAIL);
       return res.status(500).json({
         error: "EMAIL_FAILED",
         message:
@@ -223,7 +198,8 @@ router.post("/api/auth/forgot-password", authRateLimit, async (req, res, next) =
 
     return res.json({
       ok: true,
-      message: "A 6-digit OTP has been sent to your email address.",
+      email: FIXED_RESET_EMAIL,
+      message: `A 6-digit OTP has been sent to ${FIXED_RESET_EMAIL}.`,
     });
   } catch (error) {
     return next(error);
@@ -232,29 +208,28 @@ router.post("/api/auth/forgot-password", authRateLimit, async (req, res, next) =
 
 /**
  * POST /api/auth/verify-reset-otp
- * Verify the 6-digit OTP sent to email
+ * Verify the 6-digit OTP sent to FIXED_RESET_EMAIL
  */
 router.post("/api/auth/verify-reset-otp", authRateLimit, async (req, res, next) => {
   try {
-    const email = String(req.body?.email || "").trim().toLowerCase();
     const otp = String(req.body?.otp || "").trim();
 
-    if (!email || !otp) {
-      return res.status(400).json({ error: "VALIDATION_ERROR", message: "Email and OTP are required." });
+    if (!otp) {
+      return res.status(400).json({ error: "VALIDATION_ERROR", message: "OTP is required." });
     }
 
-    const entry = passwordResetOtpStore.get(email);
+    const entry = passwordResetOtpStore.get(FIXED_RESET_EMAIL);
     if (!entry) {
       return res.status(400).json({ error: "INVALID_OTP", message: "No active OTP request found. Please request a new OTP." });
     }
 
     if (Date.now() > entry.expiresAt) {
-      passwordResetOtpStore.delete(email);
+      passwordResetOtpStore.delete(FIXED_RESET_EMAIL);
       return res.status(400).json({ error: "OTP_EXPIRED", message: "OTP has expired. Please request a new OTP." });
     }
 
     if (entry.attempts >= 5) {
-      passwordResetOtpStore.delete(email);
+      passwordResetOtpStore.delete(FIXED_RESET_EMAIL);
       return res.status(429).json({ error: "TOO_MANY_ATTEMPTS", message: "Too many invalid attempts. Please request a new OTP." });
     }
 
@@ -284,14 +259,13 @@ router.post("/api/auth/verify-reset-otp", authRateLimit, async (req, res, next) 
  */
 router.post("/api/auth/reset-password", authRateLimit, async (req, res, next) => {
   try {
-    const email = String(req.body?.email || "").trim().toLowerCase();
     const resetToken = String(req.body?.resetToken || "").trim();
     const newPassword = String(req.body?.newPassword || "");
 
-    if (!email || !resetToken || !newPassword) {
+    if (!resetToken || !newPassword) {
       return res.status(400).json({
         error: "VALIDATION_ERROR",
-        message: "Email, verification token, and new password are required.",
+        message: "Verification token and new password are required.",
       });
     }
 
@@ -302,7 +276,7 @@ router.post("/api/auth/reset-password", authRateLimit, async (req, res, next) =>
       });
     }
 
-    const entry = passwordResetOtpStore.get(email);
+    const entry = passwordResetOtpStore.get(FIXED_RESET_EMAIL);
     if (!entry || !entry.verified || entry.resetToken !== resetToken || Date.now() > entry.resetExpiresAt) {
       return res.status(400).json({
         error: "INVALID_RESET_TOKEN",
@@ -312,7 +286,7 @@ router.post("/api/auth/reset-password", authRateLimit, async (req, res, next) =>
 
     const admin = entry.adminId
       ? await Admin.findById(entry.adminId)
-      : await Admin.findOne({ email });
+      : null;
     if (!admin || admin.status !== "active") {
       return res.status(404).json({ error: "NOT_FOUND", message: "Admin account not found." });
     }
@@ -323,7 +297,7 @@ router.post("/api/auth/reset-password", authRateLimit, async (req, res, next) =>
     admin.passwordChangedAt = new Date();
     await admin.save();
 
-    passwordResetOtpStore.delete(email);
+    passwordResetOtpStore.delete(FIXED_RESET_EMAIL);
 
     return res.json({
       ok: true,

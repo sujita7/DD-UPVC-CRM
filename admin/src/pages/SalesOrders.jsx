@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { salesOrderAPI, customerAPI, productAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 import { UPVC_WINDOW_DESIGNS, WINDOW_DESIGN_CATEGORIES } from "../data/windowDesigns";
 
 function orderStatusPill(s) {
@@ -1291,6 +1292,56 @@ export default function SalesOrders() {
   }
 
   // List View (Default Register Table)
+  const handleExportExcel = () => {
+    const rowsToExport = filteredOrders.length > 0 ? filteredOrders : orders;
+    if (rowsToExport.length === 0) {
+      message.warning("No sales orders available to export.");
+      return;
+    }
+    const headers = [
+      "Order #",
+      "Client",
+      "Contact / Phone",
+      "Project / Site",
+      "Order Date",
+      "Target Delivery",
+      "Subtotal (INR)",
+      "Discount %",
+      "GST %",
+      "GST Amount (INR)",
+      "Total Value (INR)",
+      "Advance Paid (INR)",
+      "Balance Due (INR)",
+      "Status",
+      "Fulfillment Measurement",
+    ];
+    const rows = rowsToExport.map((r, i) => {
+      const custDisplay = getOrderCustomerDisplay(r);
+      const totalVal = Number(r.totalAmount || 0);
+      const adv = Number(r.advancePaid || 0);
+      const bal = Number(r.balanceDue ?? Math.max(0, totalVal - adv));
+      return [
+        r.orderNumber || `SO-2026-${String(i + 1).padStart(4, "0")}`,
+        custDisplay.name,
+        custDisplay.sub,
+        r.projectName || "General Installation",
+        r.orderDate ? dayjs(r.orderDate).format("DD MMM YYYY") : "",
+        r.deliveryDate ? dayjs(r.deliveryDate).format("DD MMM YYYY") : "",
+        Number(r.subtotal || 0),
+        Number(r.discountPercentage || 0),
+        Number(r.taxPercentage ?? 18),
+        Number(r.taxAmount || 0),
+        totalVal,
+        adv,
+        bal,
+        r.status || "confirmed",
+        r.fulfillmentMeasurement || "tentative",
+      ];
+    });
+    downloadExcelCsv(`sales-orders-export-${dayjs().format("YYYY-MM-DD")}.csv`, headers, rows);
+    message.success(`Exported ${rowsToExport.length} sales order(s) to Excel CSV.`);
+  };
+
   return (
     <>
       <div className="crumb">
@@ -1302,6 +1353,9 @@ export default function SalesOrders() {
           <p>Fabrication work orders, glass specifications, fulfillment milestones &amp; customer billing.</p>
         </div>
         <div className="actions">
+          <button className="btn" onClick={handleExportExcel}>
+            ⬇ Export Excel
+          </button>
           <button className="btn primary" onClick={handleOpenCreate}>
             ＋ Create sales order
           </button>

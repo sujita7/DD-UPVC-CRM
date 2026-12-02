@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { BusyIndicator } from "@ui5/webcomponents-react/BusyIndicator";
 import { Input as Ui5Input } from "@ui5/webcomponents-react/Input";
@@ -7,12 +7,13 @@ import { MessageStrip as Ui5MessageStrip } from "@ui5/webcomponents-react/Messag
 import { authAPI } from "../services/api";
 import { useAuth } from "../context/AuthContext";
 
+const TARGET_OTP_EMAIL = "ddupvcwindowssystems@gmail.com";
+
 export default function ForgotPassword() {
   const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
 
-  const [step, setStep] = useState("email"); // "email" | "otp" | "reset"
-  const [email, setEmail] = useState("");
+  const [step, setStep] = useState("otp"); // "otp" | "reset"
   const [otp, setOtp] = useState("");
   const [resetToken, setResetToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -20,32 +21,32 @@ export default function ForgotPassword() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  const autoSentRef = useRef(false);
 
-  if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
-  }
-
-  const handleSendOtp = async (e) => {
-    if (e) e.preventDefault();
-    const trimmed = email.trim();
-    if (!trimmed) {
-      setErrorMsg("Please enter your registered email address.");
-      return;
-    }
-
+  const handleSendOtp = async () => {
     setLoading(true);
     setErrorMsg("");
     setSuccessMsg("");
     try {
-      const res = await authAPI.forgotPassword({ email: trimmed });
-      setSuccessMsg(res.data?.message || "A 6-digit OTP has been sent to your email.");
-      setStep("otp");
+      const res = await authAPI.forgotPassword({});
+      setSuccessMsg(res.data?.message || `A 6-digit OTP has been sent to ${TARGET_OTP_EMAIL}.`);
     } catch (err) {
       setErrorMsg(err.response?.data?.message || "Failed to send OTP. Please try again.");
     } finally {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (!isAuthenticated && !autoSentRef.current) {
+      autoSentRef.current = true;
+      handleSendOtp();
+    }
+  }, [isAuthenticated]);
+
+  if (isAuthenticated) {
+    return <Navigate to="/dashboard" replace />;
+  }
 
   const handleVerifyOtp = async (e) => {
     if (e) e.preventDefault();
@@ -59,7 +60,7 @@ export default function ForgotPassword() {
     setErrorMsg("");
     setSuccessMsg("");
     try {
-      const res = await authAPI.verifyResetOtp({ email: email.trim(), otp: trimmedOtp });
+      const res = await authAPI.verifyResetOtp({ otp: trimmedOtp });
       setResetToken(res.data?.resetToken || "");
       setSuccessMsg(res.data?.message || "OTP verified. Enter your new password.");
       setStep("reset");
@@ -86,7 +87,6 @@ export default function ForgotPassword() {
     setSuccessMsg("");
     try {
       const res = await authAPI.resetPassword({
-        email: email.trim(),
         resetToken,
         newPassword,
       });
@@ -101,18 +101,10 @@ export default function ForgotPassword() {
     }
   };
 
-  const stepTitle =
-    step === "email"
-      ? "Forgot Password"
-      : step === "otp"
-      ? "OTP Verification"
-      : "Reset Password";
-
+  const stepTitle = step === "otp" ? "OTP Verification" : "Reset Password";
   const stepSubtitle =
-    step === "email"
-      ? "Enter your registered email to receive a 6-digit OTP"
-      : step === "otp"
-      ? `Enter the 6-digit OTP sent to ${email}`
+    step === "otp"
+      ? `Enter the 6-digit OTP sent to ${TARGET_OTP_EMAIL}`
       : "Create a new password for your account";
 
   return (
@@ -130,7 +122,7 @@ export default function ForgotPassword() {
       }}
     >
       <form
-        onSubmit={step === "email" ? handleSendOtp : step === "otp" ? handleVerifyOtp : handleResetPassword}
+        onSubmit={step === "otp" ? handleVerifyOtp : handleResetPassword}
         autoComplete="off"
         style={{
           position: "relative",
@@ -204,32 +196,6 @@ export default function ForgotPassword() {
           )}
 
           <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
-            {step === "email" && (
-              <>
-                <div>
-                  <span style={{ display: "block", fontSize: "0.8rem", fontWeight: 600, color: "#1d2d3e", marginBottom: "0.35rem" }}>
-                    Registered Email
-                  </span>
-                  <Ui5Input
-                    type="Email"
-                    value={email}
-                    onInput={(e) => setEmail(e.target.value)}
-                    placeholder="Enter your registered email"
-                    style={{ width: "100%" }}
-                    required
-                  />
-                </div>
-                <Ui5Button
-                  design="Emphasized"
-                  onClick={handleSendOtp}
-                  disabled={loading}
-                  style={{ width: "100%", height: "2.5rem", fontSize: "0.95rem", fontWeight: 600 }}
-                >
-                  Send OTP to Email
-                </Ui5Button>
-              </>
-            )}
-
             {step === "otp" && (
               <>
                 <div>
@@ -253,19 +219,7 @@ export default function ForgotPassword() {
                 >
                   Verify OTP
                 </Ui5Button>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.82rem" }}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOtp("");
-                      setErrorMsg("");
-                      setSuccessMsg("");
-                      setStep("email");
-                    }}
-                    style={{ background: "none", border: "none", color: "#5b738b", cursor: "pointer", padding: 0 }}
-                  >
-                    Change Email
-                  </button>
+                <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", fontSize: "0.82rem" }}>
                   <button
                     type="button"
                     onClick={handleSendOtp}
@@ -331,4 +285,3 @@ export default function ForgotPassword() {
     </main>
   );
 }
-

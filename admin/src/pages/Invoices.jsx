@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { invoiceAPI, customerAPI, productAPI, settingsAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 import ProformaInvoiceTemplate from "../components/ProformaInvoiceTemplate";
 import { UPVC_WINDOW_DESIGNS, WINDOW_DESIGN_CATEGORIES } from "../data/windowDesigns";
 
@@ -962,6 +963,56 @@ export default function Invoices() {
               <p>Create tax invoices, review fabrication specifications, print documents and track customer settlements.</p>
             </div>
             <div className="actions">
+              <button
+                className="btn"
+                onClick={() => {
+                  const rowsToExport = filteredInvoices.length > 0 ? filteredInvoices : invoices;
+                  if (rowsToExport.length === 0) {
+                    message.warning("No invoices available to export.");
+                    return;
+                  }
+                  const headers = [
+                    "Invoice No",
+                    "Quote Ref",
+                    "Customer",
+                    "Email",
+                    "Project / Site",
+                    "Invoice Date",
+                    "Due Date",
+                    "Subtotal (INR)",
+                    "Discount %",
+                    "GST (INR)",
+                    "Total Amount (INR)",
+                    "Paid Amount (INR)",
+                    "Balance Due (INR)",
+                    "Payment Status",
+                  ];
+                  const rows = rowsToExport.map((r, i) => {
+                    const tot = Number(r.totalAmount || r.grandTotal || 0);
+                    const paid = Number(r.paidAmount || 0);
+                    return [
+                      r.invoiceNumber || `INV-${1001 + i}`,
+                      r.quotationNumber || r.quotation?.quotationNumber || "",
+                      r.customerSnapshot?.companyName || r.customer?.companyName || r.customerSnapshot?.name || r.customer?.name || "Client Business",
+                      r.customerSnapshot?.email || r.customer?.email || "",
+                      r.projectName || r.clientAddress || "",
+                      dayjs(r.invoiceDate || r.createdAt).format("DD MMM YYYY"),
+                      r.dueDate ? dayjs(r.dueDate).format("DD MMM YYYY") : "",
+                      Number(r.subtotal || 0),
+                      Number(r.discountPercentage ?? r.discountValue ?? 0),
+                      Number(r.taxAmount || 0),
+                      tot,
+                      paid,
+                      Math.max(0, tot - paid),
+                      r.paymentStatus || r.status || "due",
+                    ];
+                  });
+                  downloadExcelCsv(`invoices-export-${dayjs().format("YYYY-MM-DD")}.csv`, headers, rows);
+                  message.success(`Exported ${rowsToExport.length} invoice(s) to Excel CSV.`);
+                }}
+              >
+                ⬇ Export Excel
+              </button>
               <button className="btn primary" onClick={handleOpenNew} style={{ background: "#103567", borderColor: "#103567" }}>
                 ＋ Create Tax Invoice
               </button>

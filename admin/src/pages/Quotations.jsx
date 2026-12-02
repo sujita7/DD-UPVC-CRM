@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { quotationAPI, customerAPI, productAPI, settingsAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 import ProformaInvoiceTemplate from "../components/ProformaInvoiceTemplate";
 import { UPVC_WINDOW_DESIGNS, WINDOW_DESIGN_CATEGORIES } from "../data/windowDesigns";
 
@@ -1830,6 +1831,51 @@ export default function Quotations() {
   }
 
   // ── LIST VIEW (DEFAULT REGISTER TABLE) ───────────────────────────────────────
+  const handleExportExcel = () => {
+    const rowsToExport = filteredQuotes.length > 0 ? filteredQuotes : quotations;
+    if (rowsToExport.length === 0) {
+      message.warning("No quotations available to export.");
+      return;
+    }
+    const headers = [
+      "Quotation No",
+      "Customer",
+      "Phone",
+      "Email",
+      "Project / Site",
+      "Quotation Date",
+      "Valid Until",
+      "Profile Series",
+      "Subtotal (INR)",
+      "Discount %",
+      "GST (INR)",
+      "Total Amount (INR)",
+      "Status",
+    ];
+    const rows = rowsToExport.map((q, idx) => {
+      const custName = q.customerSnapshot?.companyName || q.customerSnapshot?.name || q.customer?.companyName || q.customer?.name || "Client";
+      const custPhone = q.customerSnapshot?.phone || q.customer?.phone || "";
+      const custEmail = q.customerSnapshot?.email || q.customer?.email || "";
+      return [
+        q.quotationNumber || `QT-${1001 + idx}`,
+        custName,
+        custPhone,
+        custEmail,
+        q.projectName || "",
+        q.quotationDate ? dayjs(q.quotationDate).format("DD MMM YYYY") : "",
+        q.validUntil ? dayjs(q.validUntil).format("DD MMM YYYY") : "",
+        q.profileSeries || "INVENTA",
+        Number(q.subtotal) || 0,
+        Number(q.discountPercentage ?? q.discountValue) || 0,
+        Number(q.taxAmount) || 0,
+        Number(q.totalAmount) || 0,
+        q.status || "draft",
+      ];
+    });
+    downloadExcelCsv(`quotations-export-${dayjs().format("YYYY-MM-DD")}.csv`, headers, rows);
+    message.success(`Exported ${rowsToExport.length} quotation(s) to Excel CSV.`);
+  };
+
   return (
     <>
       <div className="crumb">
@@ -1841,6 +1887,9 @@ export default function Quotations() {
           <p>DD UPVC Windows dynamic rate sheet, Prominance profile sizing &amp; cost calculator.</p>
         </div>
         <div className="actions">
+          <button className="btn" onClick={handleExportExcel}>
+            ⬇ Export Excel
+          </button>
           <button className="btn primary" onClick={handleOpenNew}>
             ＋ New quotation
           </button>

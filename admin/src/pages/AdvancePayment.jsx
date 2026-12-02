@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { advancePaymentAPI, employeeAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
@@ -222,6 +223,43 @@ export default function AdvancePayment() {
           <p>Record advance money given to employees. All recorded advance amounts are automatically subtracted from payroll salary totals.</p>
         </div>
         <div className="actions">
+          <button
+            className="btn"
+            onClick={() => {
+              if (advances.length === 0) {
+                message.warning("No advance payments available to export.");
+                return;
+              }
+              const headers = [
+                "Advance ID",
+                "Employee",
+                "Employee Code",
+                "Amount (INR)",
+                "Payment Date",
+                "Month",
+                "Year",
+                "Payment Method",
+                "Status",
+                "Notes",
+              ];
+              const rows = advances.map((a, idx) => [
+                a.advanceId || `ADV-${1001 + idx}`,
+                a.employeeName || `${a.employee?.firstName || ""} ${a.employee?.lastName || ""}`.trim() || "Employee",
+                a.employeeId || a.employee?.employeeId || "",
+                Number(a.amount || 0),
+                a.paymentDate ? dayjs(a.paymentDate).format("DD MMM YYYY") : "",
+                a.month || "",
+                a.year || "",
+                a.paymentMethod || "Cash",
+                a.status || "pending",
+                a.notes || "",
+              ]);
+              downloadExcelCsv(`advance-payments-export-${dayjs().format("YYYY-MM-DD")}.csv`, headers, rows);
+              message.success(`Exported ${advances.length} advance payment(s) to Excel CSV.`);
+            }}
+          >
+            ⬇ Export Excel
+          </button>
           <button
             className="btn primary"
             onClick={handleOpenCreateModal}

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { expenseAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 
 const EXPENSE_CATEGORIES = [
   "Raw Materials & Hardware",
@@ -228,6 +229,39 @@ export default function Expenses() {
           <p>Record, manage and track operational costs, workshop expenses, and payments with live totals.</p>
         </div>
         <div className="actions">
+          <button
+            className="btn"
+            onClick={() => {
+              if (expenses.length === 0) {
+                message.warning("No expenses available to export.");
+                return;
+              }
+              const headers = [
+                "Expense ID",
+                "Title",
+                "Amount (INR)",
+                "Date",
+                "Category",
+                "Payment Method",
+                "Paid To / Vendor",
+                "Notes",
+              ];
+              const rows = expenses.map((e, idx) => [
+                e.expenseId || `EXP-${1001 + idx}`,
+                e.title || "",
+                Number(e.amount || 0),
+                e.expenseDate ? dayjs(e.expenseDate).format("DD MMM YYYY") : "",
+                e.category || "General",
+                e.paymentMethod || "Cash",
+                e.paidTo || "",
+                e.notes || "",
+              ]);
+              downloadExcelCsv(`expenses-export-${dayjs().format("YYYY-MM-DD")}.csv`, headers, rows);
+              message.success(`Exported ${expenses.length} expense(s) to Excel CSV.`);
+            }}
+          >
+            ⬇ Export Excel
+          </button>
           <button
             className="btn primary"
             onClick={handleOpenCreateModal}

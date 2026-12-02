@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { payrollAPI, employeeAPI, attendanceAPI, holidayAPI, advancePaymentAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June",
@@ -692,6 +693,59 @@ function PayrollContent() {
               </option>
             ))}
           </select>
+          <button
+            className="btn"
+            onClick={() => {
+              if (payrolls.length === 0) {
+                message.warning("No payroll records available to export.");
+                return;
+              }
+              const periodLabel =
+                selectedMonth === "total"
+                  ? "Total-Cumulative"
+                  : `${MONTH_NAMES[selectedMonth - 1]}-${selectedYear}`;
+              const headers = [
+                "Employee ID",
+                "Employee Name",
+                "Email",
+                "Period",
+                "Monthly Salary (INR)",
+                "Present / Payable Days",
+                "Paid Leave Days",
+                "Week Offs",
+                "Holidays",
+                "Absent / Unpaid Days",
+                "Overtime Hours",
+                "Absent Deduction (INR)",
+                "Advance Deduction (INR)",
+                "Estimated Payable (INR)",
+                "Status",
+                "Breakdown",
+              ];
+              const rows = payrolls.map((p) => [
+                p.employeeCode || "",
+                p.employeeName || "",
+                p.email || "",
+                selectedMonth === "total" ? "Total (Cumulative Unpaid)" : `${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`,
+                Number(p.monthlySalary || 0),
+                Number(p.presentDays || 0),
+                Number(p.effectivePaidLeaves || 0),
+                Number(p.weekOffs || 0),
+                Number(p.holidayCount || 0),
+                Number(p.totalAbsentDays || 0),
+                Number(p.overtimeHours || 0),
+                Number(p.absentDeduction || 0),
+                Number(p.advanceDeduction || 0),
+                Number(p.estimatedSalary || 0),
+                p.isPaid ? "Paid" : "Pending",
+                p.breakdownNote || "",
+              ]);
+              downloadExcelCsv(`payroll-${periodLabel}-${dayjs().format("YYYY-MM-DD")}.csv`, headers, rows);
+              message.success(`Exported ${periodLabel} payroll (${payrolls.length} employees) to Excel CSV.`);
+            }}
+          >
+            ⬇ Export Excel
+          </button>
           <button className="btn primary" onClick={handleCalculatePayroll} disabled={calculating}>
             {calculating ? "Calculating..." : "＋ Run payroll"}
           </button>
