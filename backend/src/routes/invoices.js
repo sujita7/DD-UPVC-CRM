@@ -308,18 +308,19 @@ router.post("/api/invoices/:id/cancel", requireAuth, async (req, res, next) => {
   }
 });
 
-// DELETE /api/invoices/:id - Delete draft invoice
+// DELETE /api/invoices/:id - Delete proforma or draft invoice
 router.delete("/api/invoices/:id", requireAuth, async (req, res, next) => {
   try {
     const invoice = await Invoice.findById(req.params.id);
     if (!invoice) return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
 
-    if (invoice.status !== "draft") {
+    const isProforma = (invoice.invoiceType || "").toLowerCase() === "proforma";
+    if (!isProforma && invoice.status !== "draft") {
       return res.status(403).json({ error: "FORBIDDEN", message: "Only draft invoices can be deleted." });
     }
 
     await invoice.deleteOne();
-    return res.json({ ok: true, message: "Invoice deleted." });
+    return res.json({ ok: true, message: isProforma ? "Proforma invoice deleted." : "Invoice deleted." });
   } catch (error) {
     return next(error);
   }

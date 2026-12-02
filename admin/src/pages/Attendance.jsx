@@ -15,6 +15,21 @@ function statusPill(s) {
   return <span className={`pill ${c}`}>{s}</span>;
 }
 
+function getJoinDateStr(emp) {
+  if (!emp?.joinDate) return "";
+  if (typeof emp.joinDate === "string") {
+    const trimmed = emp.joinDate.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  }
+  const d = dayjs(emp.joinDate);
+  return d.isValid() ? d.format("YYYY-MM-DD") : "";
+}
+
+function isDateBeforeJoin(dateStr, emp) {
+  const joinStr = getJoinDateStr(emp);
+  return Boolean(joinStr && dateStr && dateStr < joinStr);
+}
+
 export default function Attendance() {
   const { message } = App.useApp();
   const [activeTab, setActiveTab] = useState("daily"); // "daily" | "bulk" | "holidays"
@@ -286,21 +301,29 @@ export default function Attendance() {
 
   // Table Data
   const tableData = employees.map((emp) => {
-    const existing = records.find(
-      (r) =>
-        (r.employee?._id || r.employee) === emp._id ||
-        r.employeeId === emp.employeeId
-    );
+    const beforeJoin = isDateBeforeJoin(selectedDate, emp);
+    const existing = beforeJoin
+      ? null
+      : records.find(
+          (r) =>
+            (r.employee?._id || r.employee) === emp._id ||
+            r.employeeId === emp.employeeId
+        );
 
     let defaultStatus = "Absent";
-    if (currentHoliday) defaultStatus = "Public holiday";
+    if (beforeJoin) defaultStatus = "-";
+    else if (currentHoliday) defaultStatus = "Public holiday";
     else if (isSunday) defaultStatus = "Week off";
 
-    const status = existing?.status || defaultStatus;
-    const checkIn = existing?.checkIn
+    const status = beforeJoin ? "-" : (existing?.status || defaultStatus);
+    const checkIn = beforeJoin
+      ? "—"
+      : existing?.checkIn
       ? dayjs(existing.checkIn).format("hh:mm A")
       : existing?.checkInTime || "—";
-    const checkOut = existing?.checkOut
+    const checkOut = beforeJoin
+      ? "—"
+      : existing?.checkOut
       ? dayjs(existing.checkOut).format("hh:mm A")
       : existing?.checkOutTime || "—";
 
@@ -334,13 +357,14 @@ export default function Attendance() {
       name: `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.name,
       department: emp.department || "General",
       joiningDate: emp.joinDate ? dayjs(emp.joinDate).format("DD MMM YYYY") : "—",
-      status: status.charAt(0).toUpperCase() + status.slice(1).replace("-", " "),
-      rawStatus: existing?.status || defaultStatus,
+      status: beforeJoin ? "-" : status.charAt(0).toUpperCase() + status.slice(1).replace("-", " "),
+      rawStatus: beforeJoin ? "not-joined" : (existing?.status || defaultStatus),
+      isBeforeJoin: beforeJoin,
       checkIn,
       checkOut,
       checkInTime: existing?.checkIn ? dayjs(existing.checkIn).format("HH:mm") : existing?.checkInTime || "09:00",
       checkOutTime: existing?.checkOut ? dayjs(existing.checkOut).format("HH:mm") : existing?.checkOutTime || "18:00",
-      overtimeHours: existing?.overtimeHours || 0,
+      overtimeHours: beforeJoin ? 0 : (existing?.overtimeHours || 0),
       adminNotes: existing?.notes || existing?.adminNotes || "",
       recordId: existing?._id,
       summary,
@@ -401,6 +425,13 @@ export default function Attendance() {
         return;
       }
 
+      if (isDateBeforeJoin(modalForm.attendanceDate, emp)) {
+        message.error(
+          `Cannot mark attendance for ${emp.firstName || emp.name || emp.employeeId} before their joining date (${dayjs(emp.joinDate).format("DD MMM YYYY")}).`
+        );
+        return;
+      }
+
       const statusFormatted = modalForm.dayStatus.toLowerCase().replace(/\s+/g, "-");
 
       const payload = {
@@ -432,6 +463,12 @@ export default function Attendance() {
 
   // Bulk Save Single Row
   const handleSaveSingleRow = async (emp) => {
+    if (isDateBeforeJoin(selectedDate, emp)) {
+      message.error(
+        `Cannot mark attendance for ${emp.firstName || emp.name || emp.employeeId} before their joining date (${dayjs(emp.joinDate).format("DD MMM YYYY")}).`
+      );
+      return;
+    }
     const empId = emp._id || emp.id;
     setSavingRowId(empId);
     const row = bulkRoster[empId] || bulkRoster[emp._id] || bulkRoster[emp.id] || {};
@@ -464,9 +501,18 @@ export default function Attendance() {
 
   // Bulk Save All Employees
   const handleSaveAllBulk = async () => {
+    const eligibleEmployees = employees.filter((emp) => !isDateBeforeJoin(selectedDate, emp));
+
+    if (eligibleEmployees.length === 0) {
+      message.error(
+        `Cannot mark bulk attendance on ${dayjs(selectedDate).format("DD MMM YYYY")}: no employees had joined by this date.`
+      );
+      return;
+    }
+
     setBulkSaving(true);
     try {
-      const records = employees.map((emp) => {
+      const records = eligibleEmployees.map((emp) => {
         const row = bulkRoster[emp._id] || {};
         return {
           employee: emp._id,
@@ -483,7 +529,7 @@ export default function Attendance() {
         date: selectedDate,
         records,
       });
-      message.success("All attendance records saved successfully!");
+      message.success("Eligible attendance records saved successfully!");
       await loadAttendance();
     } catch (err) {
       message.error(err.response?.data?.message || "Bulk save failed.");
@@ -523,10 +569,11 @@ export default function Attendance() {
     }
   };
 
-  // Mark all bulk present or other status
+  // Mark all bulk present or other status (skip employees who had not joined on selectedDate)
   const handleMarkAllBulk = (targetStatus) => {
     const updated = { ...bulkRoster };
     employees.forEach((emp) => {
+      if (isDateBeforeJoin(selectedDate, emp)) return;
       const isPresent = targetStatus === "present";
       updated[emp._id] = {
         ...(updated[emp._id] || {}),
@@ -539,13 +586,14 @@ export default function Attendance() {
     message.info(`Set all employees to ${targetStatus} (09:00 - 18:00)`);
   };
 
-  // Stats calculation (normalize hyphens/case so paid-leave, unpaid-leave, half-day, etc. all count accurately)
+  // Stats calculation (exclude employees who had not joined by selectedDate)
   const normStatus = (val) => (val || "").toLowerCase().replace(/[-_\s]+/g, " ").trim();
-  const presentCount = tableData.filter((r) =>
+  const activeDayRows = tableData.filter((r) => !r.isBeforeJoin);
+  const presentCount = activeDayRows.filter((r) =>
     ["present", "late", "half day"].includes(normStatus(r.status))
   ).length;
-  const absentCount = tableData.filter((r) => normStatus(r.status) === "absent").length;
-  const leaveCount = tableData.filter((r) =>
+  const absentCount = activeDayRows.filter((r) => normStatus(r.status) === "absent").length;
+  const leaveCount = activeDayRows.filter((r) =>
     ["paid leave", "unpaid leave", "leave", "on leave"].includes(normStatus(r.status))
   ).length;
 
@@ -722,12 +770,17 @@ export default function Attendance() {
                             <div>
                               <b>{r.name}</b>
                               <small>{r.employeeCode || r.department}</small>
+                              {r.isBeforeJoin && (
+                                <small style={{ color: "#dc2626", fontWeight: 700, display: "block" }}>
+                                  Joined on {r.joiningDate}
+                                </small>
+                              )}
                             </div>
                           </div>
                         </td>
                         <td>{r.checkIn}</td>
                         <td>{r.checkOut}</td>
-                        <td>{statusPill(r.status)}</td>
+                        <td>{r.isBeforeJoin ? <span className="muted">-</span> : statusPill(r.status)}</td>
                         <td>
                           {r.overtimeHours > 0 ? (
                             <b style={{ color: "var(--blue)" }}>+{r.overtimeHours} hrs</b>
@@ -739,6 +792,8 @@ export default function Attendance() {
                           <button
                             className="btn"
                             style={{ padding: "6px 9px" }}
+                            disabled={r.isBeforeJoin}
+                            title={r.isBeforeJoin ? `Joined on ${r.joiningDate}` : "Edit attendance"}
                             onClick={() => openAddModal(r)}
                           >
                             Edit ↗
@@ -916,8 +971,9 @@ export default function Attendance() {
                 {employees.map((emp) => {
                   const entry = bulkRoster[emp._id] || {};
                   const isSavingThis = savingRowId === emp._id;
+                  const beforeJoin = isDateBeforeJoin(selectedDate, emp);
                   return (
-                    <tr key={emp._id}>
+                    <tr key={emp._id} style={beforeJoin ? { opacity: 0.6, background: "#f8fafc" } : undefined}>
                       <td>
                         <div className="customer">
                           <div className="miniavatar">
@@ -926,12 +982,18 @@ export default function Attendance() {
                           <div>
                             <b>{emp.name || `${emp.firstName || ""} ${emp.lastName || ""}`.trim()}</b>
                             <small>{emp.employeeId || emp.department}</small>
+                            {beforeJoin && (
+                              <div style={{ fontSize: 10, color: "#dc2626", fontWeight: 700, marginTop: 2 }}>
+                                Not joined yet (Joins {dayjs(emp.joinDate).format("DD MMM YYYY")})
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>
                       <td>
                         <select
-                          value={entry.status || "present"}
+                          disabled={beforeJoin}
+                          value={beforeJoin ? "not-joined" : (entry.status || "present")}
                           onChange={(e) => {
                             setBulkRoster({
                               ...bulkRoster,
@@ -939,6 +1001,7 @@ export default function Attendance() {
                             });
                           }}
                         >
+                          {beforeJoin && <option value="not-joined">Not joined</option>}
                           <option value="present">Present</option>
                           <option value="absent">Absent</option>
                           <option value="half-day">Half day</option>
@@ -951,6 +1014,7 @@ export default function Attendance() {
                       <td>
                         <input
                           type="time"
+                          disabled={beforeJoin}
                           value={entry.checkIn || "09:00"}
                           onChange={(e) => {
                             setBulkRoster({
@@ -963,6 +1027,7 @@ export default function Attendance() {
                       <td>
                         <input
                           type="time"
+                          disabled={beforeJoin}
                           value={entry.checkOut || "18:00"}
                           onChange={(e) => {
                             setBulkRoster({
@@ -976,6 +1041,7 @@ export default function Attendance() {
                         <input
                           type="number"
                           min="0"
+                          disabled={beforeJoin}
                           style={{ width: 70 }}
                           value={entry.overtimeHours || 0}
                           onChange={(e) => {
@@ -989,7 +1055,8 @@ export default function Attendance() {
                       <td>
                         <input
                           type="text"
-                          placeholder="Optional notes"
+                          disabled={beforeJoin}
+                          placeholder={beforeJoin ? "Before joining date" : "Optional notes"}
                           value={entry.notes || ""}
                           onChange={(e) => {
                             setBulkRoster({
@@ -1003,10 +1070,10 @@ export default function Attendance() {
                         <button
                           className="btn primary"
                           style={{ padding: "6px 12px" }}
-                          disabled={isSavingThis}
+                          disabled={beforeJoin || isSavingThis}
                           onClick={() => handleSaveSingleRow(emp)}
                         >
-                          {isSavingThis ? "Saving..." : "Save"}
+                          {beforeJoin ? "Locked" : isSavingThis ? "Saving..." : "Save"}
                         </button>
                       </td>
                     </tr>

@@ -4,6 +4,23 @@ import { Attendance, Employee } from "../models/index.js";
 
 const router = Router();
 
+function isBeforeJoiningDate(attDateStr, joinDateVal) {
+  if (!joinDateVal || !attDateStr) return false;
+  const joinStr =
+    typeof joinDateVal === "string"
+      ? joinDateVal.slice(0, 10)
+      : new Date(joinDateVal).toLocaleDateString("en-CA");
+  return attDateStr < joinStr;
+}
+
+function formatJoinDate(joinDateVal) {
+  if (!joinDateVal) return "";
+  const d = new Date(joinDateVal);
+  return isNaN(d.getTime())
+    ? String(joinDateVal).slice(0, 10)
+    : d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+}
+
 // GET /api/attendance - List attendance records
 router.get("/api/attendance", requireAuth, async (req, res, next) => {
   try {
@@ -118,6 +135,12 @@ router.post("/api/attendance", requireAuth, async (req, res, next) => {
     if (!emp) return res.status(404).json({ error: "NOT_FOUND", message: "Employee not found." });
 
     const rawDateStr = date ? (typeof date === "string" ? date.slice(0, 10) : new Date(date).toISOString().slice(0, 10)) : new Date().toISOString().slice(0, 10);
+    if (isBeforeJoiningDate(rawDateStr, emp.joinDate)) {
+      return res.status(400).json({
+        error: "VALIDATION_ERROR",
+        message: `Cannot mark attendance for ${emp.firstName || emp.name || emp.employeeId} before their joining date (${formatJoinDate(emp.joinDate)}).`,
+      });
+    }
     const [y, m, d] = rawDateStr.split("-").map(Number);
     const recordDate = new Date(y, m - 1, d, 0, 0, 0, 0);
 
@@ -202,6 +225,13 @@ router.put("/api/attendance/:id", requireAuth, async (req, res, next) => {
     const baseDateStr = date
       ? (typeof date === "string" ? date.slice(0, 10) : new Date(date).toISOString().slice(0, 10))
       : (record.date ? (typeof record.date === "string" ? record.date.slice(0, 10) : new Date(record.date).toLocaleDateString("en-CA")) : new Date().toLocaleDateString("en-CA"));
+    const emp = record.employee ? await Employee.findById(record.employee).lean() : null;
+    if (emp && isBeforeJoiningDate(baseDateStr, emp.joinDate)) {
+      return res.status(400).json({
+        error: "VALIDATION_ERROR",
+        message: `Cannot mark attendance for ${emp.firstName || emp.name || emp.employeeId} before their joining date (${formatJoinDate(emp.joinDate)}).`,
+      });
+    }
     const [y, m, d] = baseDateStr.split("-").map(Number);
 
     if (checkIn !== undefined) {
@@ -254,14 +284,22 @@ router.post("/api/attendance/bulk", requireAuth, async (req, res, next) => {
     for (const record of items) {
       try {
         const empId = record.employee || record.employeeId;
-        let emp = await Employee.findById(empId).select("employeeId").lean();
+        let emp = await Employee.findById(empId).select("employeeId firstName lastName joinDate").lean();
         if (!emp) {
-          emp = await Employee.findOne({ employeeId: empId }).select("employeeId").lean();
+          emp = await Employee.findOne({ employeeId: empId }).select("employeeId firstName lastName joinDate").lean();
         }
         if (!emp) {
-          emp = await Employee.findOne({ id: empId }).select("employeeId").lean();
+          emp = await Employee.findOne({ id: empId }).select("employeeId firstName lastName joinDate").lean();
         }
         if (!emp) { results.errors.push({ employee: empId, error: "Employee not found" }); continue; }
+
+        if (isBeforeJoiningDate(rawDateStr, emp.joinDate)) {
+          results.errors.push({
+            employee: emp.employeeId || empId,
+            error: `Cannot mark attendance for ${emp.firstName || emp.employeeId} before joining date (${formatJoinDate(emp.joinDate)})`,
+          });
+          continue;
+        }
 
         const statusMap = {
           "Present": "present",
@@ -308,6 +346,15 @@ router.post("/api/attendance/bulk", requireAuth, async (req, res, next) => {
       } catch (err) {
         results.errors.push({ employee: record.employee || record.employeeId, error: err.message });
       }
+    }
+
+    if (results.created === 0 && results.errors.length > 0) {
+      return res.status(400).json({
+        ok: false,
+        error: "VALIDATION_ERROR",
+        message: results.errors[0].error,
+        results,
+      });
     }
 
     return res.json({ ok: true, results });
