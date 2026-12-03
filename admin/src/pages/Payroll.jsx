@@ -107,6 +107,33 @@ function PayrollContent() {
         workingDays: workingDaysInMonth,
       });
 
+      const holidayDateSet = new Set(
+        holidaysList
+          .map((h) => {
+            if (!h?.date) return "";
+            if (typeof h.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(h.date.trim())) return h.date.trim();
+            return dayjs(h.date).format("YYYY-MM-DD");
+          })
+          .filter(Boolean)
+      );
+
+      const todayStr = dayjs().format("YYYY-MM-DD");
+
+      const countOffsAndHolidaysInRange = (startStr, endStr) => {
+        if (!startStr || !endStr || startStr > endStr) return { weekOffs: 0, holidays: 0 };
+        let cur = dayjs(startStr);
+        const end = dayjs(endStr);
+        let weekOffs = 0;
+        let holidays = 0;
+        while (!cur.isAfter(end, "day")) {
+          const key = cur.format("YYYY-MM-DD");
+          if (holidayDateSet.has(key)) holidays++;
+          else if (cur.day() === 0) weekOffs++;
+          cur = cur.add(1, "day");
+        }
+        return { weekOffs, holidays };
+      };
+
       // Build rows for each active employee
       const rows = activeEmps.map((emp) => {
         const existingP = existingPayrolls.find(
@@ -155,28 +182,31 @@ function PayrollContent() {
           return false;
         };
 
-        // Count present days: full present/late = 1, half-day = 0.5
-        const fullPresentDays = empAtt.filter((a) => ["present", "late"].includes(a.status)).length;
-        const halfDays = empAtt.filter((a) => a.status === "half-day").length;
+        const isOffDay = (a) => {
+          const d = getAttDateStr(a);
+          if (!d) return false;
+          if (holidayDateSet.has(d)) return true;
+          return dayjs(d).day() === 0;
+        };
+
+        // Count present days (excluding Sundays & Holidays): full present/late = 1, half-day = 0.5
+        const fullPresentDays = empAtt.filter((a) => !isOffDay(a) && ["present", "late"].includes(a.status)).length;
+        const halfDays = empAtt.filter((a) => !isOffDay(a) && a.status === "half-day").length;
         const presentDays = fullPresentDays + (halfDays * 0.5);
 
-        // Separate explicit unpaid leave days (always deducted) from regular absent days
-        const explicitUnpaidDays = empAtt.filter(isExplicitUnpaid).length;
+        // Separate explicit unpaid leave days and regular absent days (excluding Sundays & Holidays)
+        const explicitUnpaidDays = empAtt.filter((a) => !isOffDay(a) && isExplicitUnpaid(a)).length;
         const regularAbsentDays =
-          empAtt.filter((a) => a.status === "absent" && !isExplicitUnpaid(a)).length + (halfDays * 0.5);
+          empAtt.filter((a) => !isOffDay(a) && a.status === "absent" && !isExplicitUnpaid(a)).length + (halfDays * 0.5);
         const totalAbsentDays = explicitUnpaidDays + regularAbsentDays;
 
-        // Paid leaves taken (from attendance records marked as paid-leave/on-leave/leave)
-        const attPaidLeaves = empAtt.filter((a) =>
-          ["paid-leave", "on-leave", "leave"].includes(a.status)
+        // Paid leaves taken (excluding Sundays & Holidays)
+        const attPaidLeaves = empAtt.filter(
+          (a) => !isOffDay(a) && ["paid-leave", "on-leave", "leave"].includes(a.status)
         ).length;
-        // Paid leaves allowed from employee profile
-        const profilePaidLeaves = Number(
-          emp.paidLeaves !== undefined && emp.paidLeaves !== null ? emp.paidLeaves : 0
-        );
-        const effectivePaidLeaves = Math.max(profilePaidLeaves, attPaidLeaves);
+        const effectivePaidLeaves = attPaidLeaves;
 
-        // Overtime hours
+        // Overtime hours (includes any overtime logged on working days, Sundays, or Holidays)
         let overtimeHours = 0;
         empAtt.forEach((a) => {
           if (a.overtimeHours) overtimeHours += Number(a.overtimeHours);
@@ -191,17 +221,23 @@ function PayrollContent() {
           0
         );
 
-        // 1-Day Salary = Base Salary ÷ Working Days of the month
-        const oneDaySalary = workingDaysInMonth > 0 ? (monthlySalary / workingDaysInMonth) : 0;
-        // 1-Hour Salary = 1-Day Salary ÷ 8 standard working hours
-        const oneHourSalary = oneDaySalary > 0 ? (oneDaySalary / 8) : 0;
+        // 1-Day Salary = Base Salary ÷ Total Days in Month (28/29/30/31)
+        const oneDaySalary = daysInMonth > 0 ? (monthlySalary / daysInMonth) : 0;
+        // Overtime 1-Hour Salary = 1-Day Salary ÷ 9 hours
+        const oneHourSalary = oneDaySalary > 0 ? (oneDaySalary / 9) : 0;
 
-        // Deduction: Absent, unpaid-leave, and half-day (0.5) are always deducted; only explicit paid-leave is paid
+        // Absent deduction for display
         const excessAbsentDays = totalAbsentDays;
         const absentDeduction = Math.round(excessAbsentDays * oneDaySalary);
 
-        // Overtime: overtime hours * 1-hour salary (per hour rate)
+        // Overtime: overtime hours * (1-day salary / 9)
         const overtimeAddition = Math.round(overtimeHours * oneHourSalary);
+
+        const empJoinStr = emp.joinDate
+          ? (typeof emp.joinDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(emp.joinDate.trim())
+              ? emp.joinDate.trim()
+              : dayjs(emp.joinDate).format("YYYY-MM-DD"))
+          : "";
 
         // Advance payment deduction for this employee (only pending / not yet deducted)
         const empAdvances = allAdvances.filter((a) => {
@@ -245,6 +281,8 @@ function PayrollContent() {
           let cumPresentDays = 0;
           let cumHalfDays = 0;
           let cumPaidLeaves = 0;
+          let cumWeekOffs = 0;
+          let cumHolidays = 0;
           let cumPayableDays = 0;
           let cumUnpaidAbsent = 0;
           let cumOTHours = 0;
@@ -259,26 +297,39 @@ function PayrollContent() {
 
           byMonth.forEach((mAtt, ym) => {
             const [yStr, mStr] = ym.split("-");
-            const mInfo = getMonthWorkingInfo(Number(yStr), Number(mStr), holidaysList);
-            const mOneDay = mInfo.workingDaysInMonth > 0 ? monthlySalary / mInfo.workingDaysInMonth : 0;
-            const mOneHour = mOneDay > 0 ? mOneDay / 8 : 0;
+            const mDaysInMonth = dayjs(new Date(Number(yStr), Number(mStr) - 1, 1)).daysInMonth();
+            const mOneDay = mDaysInMonth > 0 ? monthlySalary / mDaysInMonth : 0;
+            const mOneHour = mOneDay > 0 ? mOneDay / 9 : 0;
 
-            const mFullPresent = mAtt.filter((a) => ["present", "late"].includes(a.status)).length;
-            const mHalf = mAtt.filter((a) => a.status === "half-day").length;
+            let mStart = `${ym}-01`;
+            if (empJoinStr && empJoinStr > mStart) mStart = empJoinStr;
+            if (paidCutOffStr) {
+              const nextAfterPaid = dayjs(paidCutOffStr).add(1, "day").format("YYYY-MM-DD");
+              if (nextAfterPaid > mStart) mStart = nextAfterPaid;
+            }
+            const mLastDay = `${ym}-${String(mDaysInMonth).padStart(2, "0")}`;
+            const mEnd = mLastDay < todayStr ? mLastDay : todayStr;
+            const { weekOffs: mWeekOffs, holidays: mHolidays } = countOffsAndHolidaysInRange(mStart, mEnd);
+
+            const mFullPresent = mAtt.filter((a) => !isOffDay(a) && ["present", "late"].includes(a.status)).length;
+            const mHalf = mAtt.filter((a) => !isOffDay(a) && a.status === "half-day").length;
             const mPresent = mFullPresent + mHalf * 0.5;
-            const mExplicitUnpaid = mAtt.filter(isExplicitUnpaid).length;
-            const mRegAbsent = mAtt.filter((a) => a.status === "absent" && !isExplicitUnpaid(a)).length + mHalf * 0.5;
-            const mPaidLeavesAtt = mAtt.filter((a) => ["paid-leave", "on-leave", "leave"].includes(a.status)).length;
+            const mExplicitUnpaid = mAtt.filter((a) => !isOffDay(a) && isExplicitUnpaid(a)).length;
+            const mRegAbsent = mAtt.filter((a) => !isOffDay(a) && a.status === "absent" && !isExplicitUnpaid(a)).length + mHalf * 0.5;
+            const mPaidLeavesAtt = mAtt.filter((a) => !isOffDay(a) && ["paid-leave", "on-leave", "leave"].includes(a.status)).length;
 
             const mUnpaidAbs = mExplicitUnpaid + mRegAbsent;
-            const mPayable = mPresent + mPaidLeavesAtt;
+            // Formula: { present + holidays + week offs + paid leave + (half day / 2) } * 1 day salary + overtime
+            const mPayable = mFullPresent + mHolidays + mWeekOffs + mPaidLeavesAtt + (mHalf / 2);
             const mOT = mAtt.reduce((s, a) => s + (Number(a.overtimeHours) || 0), 0);
             const mOTAdd = Math.round(mOT * mOneHour);
 
-            totalEarned += Math.round(mPayable * mOneDay) + mOTAdd;
+            totalEarned += Math.round(mPayable * mOneDay + mOT * mOneHour);
             cumPresentDays += mPresent;
             cumHalfDays += mHalf;
             cumPaidLeaves += mPaidLeavesAtt;
+            cumWeekOffs += mWeekOffs;
+            cumHolidays += mHolidays;
             cumPayableDays += mPayable;
             cumUnpaidAbsent += mUnpaidAbs;
             cumOTHours += mOT;
@@ -316,8 +367,8 @@ function PayrollContent() {
             presentDays: cumPresentDays,
             halfDays: cumHalfDays,
             effectivePaidLeaves: cumPaidLeaves,
-            weekOffs: sundaysCount,
-            holidayCount,
+            weekOffs: cumWeekOffs,
+            holidayCount: cumHolidays,
             totalAbsentDays: cumUnpaidAbsent,
             overtimeHours: cumOTHours,
             oneDaySalary,
@@ -334,6 +385,15 @@ function PayrollContent() {
           };
         }
 
+        // Single month mode — count exact week-offs & holidays in active month window [max(monthStart, joinDate) .. min(monthEnd, today)]
+        const moStr = `${selectedYear}-${String(activeMonth).padStart(2, "0")}`;
+        let moStartStr = `${moStr}-01`;
+        if (empJoinStr && empJoinStr > moStartStr) moStartStr = empJoinStr;
+        const moLastDayStr = `${moStr}-${String(daysInMonth).padStart(2, "0")}`;
+        const moEndStr = moLastDayStr < todayStr ? moLastDayStr : todayStr;
+        const { weekOffs: empMonthWeekOffs, holidays: empMonthHolidays } =
+          empAtt.length > 0 ? countOffsAndHolidaysInRange(moStartStr, moEndStr) : { weekOffs: 0, holidays: 0 };
+
         // Estimated salary payable till today (single month mode):
         // If already marked paid on paymentDate, check if there is new attendance AFTER paymentDate.
         // If yes, calculate only from attendance after paymentDate (restarts from day 1 after payment).
@@ -343,22 +403,24 @@ function PayrollContent() {
 
         if (isPaid && existingP?.paymentDate) {
           const paidDateStr = dayjs(existingP.paymentDate).format("YYYY-MM-DD");
-          const prePaidAtt = empAtt.filter((a) => getAttDateStr(a) <= paidDateStr);
           const postPaidAtt = empAtt.filter((a) => getAttDateStr(a) > paidDateStr);
 
           if (postPaidAtt.length > 0) {
+            const postStartStr = dayjs(paidDateStr).add(1, "day").format("YYYY-MM-DD");
+            const effPostStart = empJoinStr && empJoinStr > postStartStr ? empJoinStr : postStartStr;
+            const { weekOffs: postWeekOffs, holidays: postHolidays } = countOffsAndHolidaysInRange(effPostStart, moEndStr);
+
             // New attendance exists after last payment — start counting from the next day
-            const postFullPresent = postPaidAtt.filter((a) => ["present", "late"].includes(a.status)).length;
-            const postHalfDays = postPaidAtt.filter((a) => a.status === "half-day").length;
-            const postPresentDays = postFullPresent + postHalfDays * 0.5;
-            const postExplicitUnpaid = postPaidAtt.filter(isExplicitUnpaid).length;
+            const postFullPresent = postPaidAtt.filter((a) => !isOffDay(a) && ["present", "late"].includes(a.status)).length;
+            const postHalfDays = postPaidAtt.filter((a) => !isOffDay(a) && a.status === "half-day").length;
+            const postExplicitUnpaid = postPaidAtt.filter((a) => !isOffDay(a) && isExplicitUnpaid(a)).length;
             const postRegularAbsent =
-              postPaidAtt.filter((a) => a.status === "absent" && !isExplicitUnpaid(a)).length + postHalfDays * 0.5;
+              postPaidAtt.filter((a) => !isOffDay(a) && a.status === "absent" && !isExplicitUnpaid(a)).length + postHalfDays * 0.5;
             const postAttPaidLeaves = postPaidAtt.filter((a) =>
-              ["paid-leave", "on-leave", "leave"].includes(a.status)
+              !isOffDay(a) && ["paid-leave", "on-leave", "leave"].includes(a.status)
             ).length;
 
-            const postPayableDays = postPresentDays + postAttPaidLeaves;
+            const postPayableDays = postFullPresent + postHolidays + postWeekOffs + postAttPaidLeaves + (postHalfDays / 2);
             const postExcessAbsent = postExplicitUnpaid + postRegularAbsent;
             const postAbsentDeduction = Math.round(postExcessAbsent * oneDaySalary);
             const postOvertimeHours = postPaidAtt.reduce((sum, a) => sum + (Number(a.overtimeHours) || 0), 0);
@@ -366,7 +428,7 @@ function PayrollContent() {
 
             estimatedSalary = Math.max(
               0,
-              Math.round(postPayableDays * oneDaySalary) + postOvertimeAddition - advanceDeduction
+              Math.round(postPayableDays * oneDaySalary + postOvertimeHours * oneHourSalary) - advanceDeduction
             );
             isPaid = false; // New unpaid earnings since last payment
 
@@ -374,7 +436,7 @@ function PayrollContent() {
               `Since ${dayjs(existingP.paymentDate).format("DD MMM")}: ${postPayableDays}d × ₹${Math.round(oneDaySalary).toLocaleString("en-IN")}/day`,
             ];
             if (postExcessAbsent > 0) {
-              parts.push(`${postExcessAbsent}d unpaid absent (−₹${postAbsentDeduction.toLocaleString("en-IN")})`);
+              parts.push(`${postExcessAbsent}d absent`);
             }
             if (postOvertimeAddition > 0) {
               parts.push(`+₹${postOvertimeAddition.toLocaleString("en-IN")} (${postOvertimeHours}h OT × ₹${Math.round(oneHourSalary)}/hr)`);
@@ -393,15 +455,15 @@ function PayrollContent() {
           estimatedSalary = 0;
           breakdownNote = "Marked as paid · ₹0 payable until next day";
         } else {
-          // Not paid yet — calculate total earned till today
-          const payableDays = presentDays + attPaidLeaves;
-          const earnedTillToday = Math.round(payableDays * oneDaySalary) + overtimeAddition;
+          // Formula: { present + holidays + week offs + paid leave + (half day / 2) } * 1 day salary + overtime
+          const payableDays = fullPresentDays + empMonthHolidays + empMonthWeekOffs + attPaidLeaves + (halfDays / 2);
+          const earnedTillToday = Math.round(payableDays * oneDaySalary + overtimeHours * oneHourSalary);
           estimatedSalary = Math.max(0, earnedTillToday - advanceDeduction);
 
           const breakdownParts = [];
-          breakdownParts.push(`${payableDays}d × ₹${Math.round(oneDaySalary).toLocaleString("en-IN")}/day`);
+          breakdownParts.push(`${payableDays}d (${presentDays}P + ${empMonthHolidays}H + ${empMonthWeekOffs}WO + ${attPaidLeaves}PL) × ₹${Math.round(oneDaySalary).toLocaleString("en-IN")}/day`);
           if (excessAbsentDays > 0) {
-            breakdownParts.push(`${excessAbsentDays}d unpaid absent (−₹${absentDeduction.toLocaleString("en-IN")})`);
+            breakdownParts.push(`${excessAbsentDays}d absent`);
           }
           if (overtimeAddition > 0) {
             breakdownParts.push(`+₹${overtimeAddition.toLocaleString("en-IN")} (${overtimeHours}h OT × ₹${Math.round(oneHourSalary)}/hr)`);
@@ -423,8 +485,8 @@ function PayrollContent() {
           presentDays,
           halfDays,
           effectivePaidLeaves,
-          weekOffs: sundaysCount,
-          holidayCount,
+          weekOffs: empMonthWeekOffs,
+          holidayCount: empMonthHolidays,
           totalAbsentDays,
           overtimeHours,
           oneDaySalary,
@@ -781,8 +843,7 @@ function PayrollContent() {
                 : `Monthly payroll calculator — ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`}
             </h2>
             <small className="muted">
-              Working days = {monthSummary.daysInMonth} days in month − {monthSummary.sundaysCount} Sundays (week-offs) − {monthSummary.holidayCount} Holidays = {monthSummary.workingDays} working days. 
-              1-day salary = Base salary ÷ {monthSummary.workingDays}. Overtime rate = 1-day salary ÷ 8 hrs. Salary Day: 10th of the month.
+              1-day salary = Base salary ÷ {monthSummary.daysInMonth} days ({MONTH_NAMES[selectedMonth === "total" ? currentMonth - 1 : selectedMonth - 1]}). Overtime rate = 1-day salary ÷ 9 hrs. Formula: (Present + Holidays + Week-offs + Paid Leave + Half Day/2) × 1-day salary + (OT hrs × OT rate).
             </small>
           </div>
           <div className="actions">

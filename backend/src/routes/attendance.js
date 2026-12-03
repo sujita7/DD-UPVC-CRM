@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
-import { Attendance, Employee } from "../models/index.js";
+import { Attendance, Employee, Holiday } from "../models/index.js";
 
 const router = Router();
 
@@ -22,6 +22,17 @@ function getLocalTodayStr() {
 function isFutureAttendanceDate(attDateStr) {
   if (!attDateStr) return false;
   return attDateStr > getLocalTodayStr();
+}
+
+async function getOffOrHolidayStatus(dateStr) {
+  if (!dateStr) return null;
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const start = new Date(y, m - 1, d, 0, 0, 0, 0);
+  const end = new Date(y, m - 1, d, 23, 59, 59, 999);
+  const hol = await Holiday.findOne({ date: { $gte: start, $lte: end } }).lean();
+  if (hol) return "holiday";
+  if (new Date(y, m - 1, d).getDay() === 0) return "week-off";
+  return null;
 }
 
 function formatJoinDate(joinDateVal) {
@@ -160,6 +171,7 @@ router.post("/api/attendance", requireAuth, async (req, res, next) => {
     }
     const [y, m, d] = rawDateStr.split("-").map(Number);
     const recordDate = new Date(y, m - 1, d, 0, 0, 0, 0);
+    const forcedOffStatus = await getOffOrHolidayStatus(rawDateStr);
 
     // Map UI day status to standardized internal status if needed
     const statusMap = {
@@ -171,17 +183,17 @@ router.post("/api/attendance", requireAuth, async (req, res, next) => {
       "Week off": "week-off",
       "Public holiday": "holiday",
     };
-    const normalizedStatus = statusMap[status] || status.toLowerCase().replace(/\s+/g, "-");
+    const normalizedStatus = forcedOffStatus || statusMap[status] || status.toLowerCase().replace(/\s+/g, "-");
 
-    let parsedCheckIn = checkIn ? new Date(checkIn) : undefined;
-    if (!parsedCheckIn && (req.body?.checkInTime || rest?.checkInTime)) {
+    let parsedCheckIn = !forcedOffStatus && checkIn ? new Date(checkIn) : undefined;
+    if (!forcedOffStatus && !parsedCheckIn && (req.body?.checkInTime || rest?.checkInTime)) {
       const t = req.body?.checkInTime || rest?.checkInTime;
       const [hh, mm] = t.split(":").map(Number);
       parsedCheckIn = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
     }
 
-    let parsedCheckOut = checkOut ? new Date(checkOut) : undefined;
-    if (!parsedCheckOut && (req.body?.checkOutTime || rest?.checkOutTime)) {
+    let parsedCheckOut = !forcedOffStatus && checkOut ? new Date(checkOut) : undefined;
+    if (!forcedOffStatus && !parsedCheckOut && (req.body?.checkOutTime || rest?.checkOutTime)) {
       const t = req.body?.checkOutTime || rest?.checkOutTime;
       const [hh, mm] = t.split(":").map(Number);
       parsedCheckOut = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
@@ -257,18 +269,25 @@ router.put("/api/attendance/:id", requireAuth, async (req, res, next) => {
     }
     const [y, m, d] = baseDateStr.split("-").map(Number);
 
-    if (checkIn !== undefined) {
-      record.checkIn = checkIn ? new Date(checkIn) : undefined;
-    } else if (checkInTime) {
-      const [hh, mm] = checkInTime.split(":").map(Number);
-      record.checkIn = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
-    }
+    const forcedOffStatus = await getOffOrHolidayStatus(baseDateStr);
+    if (forcedOffStatus) {
+      record.status = forcedOffStatus;
+      record.checkIn = null;
+      record.checkOut = null;
+    } else {
+      if (checkIn !== undefined) {
+        record.checkIn = checkIn ? new Date(checkIn) : undefined;
+      } else if (checkInTime) {
+        const [hh, mm] = checkInTime.split(":").map(Number);
+        record.checkIn = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
+      }
 
-    if (checkOut !== undefined) {
-      record.checkOut = checkOut ? new Date(checkOut) : undefined;
-    } else if (checkOutTime) {
-      const [hh, mm] = checkOutTime.split(":").map(Number);
-      record.checkOut = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
+      if (checkOut !== undefined) {
+        record.checkOut = checkOut ? new Date(checkOut) : undefined;
+      } else if (checkOutTime) {
+        const [hh, mm] = checkOutTime.split(":").map(Number);
+        record.checkOut = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
+      }
     }
 
     await record.save();
@@ -307,6 +326,7 @@ router.post("/api/attendance/bulk", requireAuth, async (req, res, next) => {
     }
     const [y, m, d] = rawDateStr.split("-").map(Number);
     const recordDate = new Date(y, m - 1, d, 0, 0, 0, 0);
+    const forcedOffStatus = await getOffOrHolidayStatus(rawDateStr);
 
     const results = { created: 0, updated: 0, errors: [] };
 
@@ -340,16 +360,16 @@ router.post("/api/attendance/bulk", requireAuth, async (req, res, next) => {
           "Public holiday": "holiday",
         };
         const rawStatus = record.status || "present";
-        const normalizedStatus = statusMap[rawStatus] || rawStatus.toLowerCase().replace(/\s+/g, "-");
+        const normalizedStatus = forcedOffStatus || statusMap[rawStatus] || rawStatus.toLowerCase().replace(/\s+/g, "-");
 
-        let parsedIn = record.checkIn ? new Date(record.checkIn) : undefined;
-        if (!parsedIn && record.checkInTime) {
+        let parsedIn = !forcedOffStatus && record.checkIn ? new Date(record.checkIn) : undefined;
+        if (!forcedOffStatus && !parsedIn && record.checkInTime) {
           const [hh, mm] = record.checkInTime.split(":").map(Number);
           parsedIn = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
         }
 
-        let parsedOut = record.checkOut ? new Date(record.checkOut) : undefined;
-        if (!parsedOut && record.checkOutTime) {
+        let parsedOut = !forcedOffStatus && record.checkOut ? new Date(record.checkOut) : undefined;
+        if (!forcedOffStatus && !parsedOut && record.checkOutTime) {
           const [hh, mm] = record.checkOutTime.split(":").map(Number);
           parsedOut = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
         }

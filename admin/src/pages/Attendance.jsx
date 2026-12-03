@@ -229,26 +229,28 @@ export default function Attendance() {
             const curKey = cur.format("YYYY-MM-DD");
             const rec = dateMap.get(curKey);
 
-            if (rec) {
+            // Holidays and Sundays (week-offs) ALWAYS count as Holiday / Week Off
+            // and must never be overwritten by an attendance status or subtracted
+            if (holidaySet.has(curKey)) {
+              summary.holiday++;
+              if (rec) summary.totalRecords++;
+            } else if (cur.day() === 0) {
+              summary.weekOff++;
+              if (rec) summary.totalRecords++;
+            } else if (rec) {
               summary.totalRecords++;
               const st = (rec.status || "").toLowerCase().replace(/[-_\s]+/g, " ").trim();
               if (st === "present" || st === "late") summary.present++;
               else if (st === "absent") summary.absent++;
               else if (st === "half day") summary.halfDay++;
               else if (st.includes("leave")) summary.leave++;
-              else if (st.includes("week off") || st.includes("weekend")) summary.weekOff++;
-              else if (st.includes("holiday")) summary.holiday++;
+            }
 
+            if (rec) {
               const ot = Number(rec.overtimeHours) || 0;
               if (ot > 0) {
                 summary.overtimeHours += ot;
                 summary.overtimeDays += 1;
-              }
-            } else {
-              if (holidaySet.has(curKey)) {
-                summary.holiday++;
-              } else if (cur.day() === 0) {
-                summary.weekOff++;
               }
             }
           }
@@ -274,6 +276,13 @@ export default function Attendance() {
   const currentHoliday = holidays.find(
     (h) => dayjs(h.date).format("YYYY-MM-DD") === selectedDate
   );
+  const isOffOrHoliday = Boolean(currentHoliday || isSunday);
+
+  const modalHoliday = holidays.find(
+    (h) => dayjs(h.date).format("YYYY-MM-DD") === modalForm.attendanceDate
+  );
+  const modalIsSunday = Boolean(modalForm.attendanceDate && dayjs(modalForm.attendanceDate).day() === 0);
+  const modalIsOffOrHoliday = Boolean(modalHoliday || modalIsSunday);
 
   // Sync bulk roster when employees or records load
   useEffect(() => {
@@ -291,7 +300,7 @@ export default function Attendance() {
       else if (isSunday) defaultStatus = "week-off";
 
       roster[emp._id] = {
-        status: existing?.status || defaultStatus,
+        status: isOffOrHoliday ? defaultStatus : (existing?.status || defaultStatus),
         checkIn: existing?.checkIn
           ? dayjs(existing.checkIn).format("HH:mm")
           : existing?.checkInTime || "09:00",
@@ -304,7 +313,7 @@ export default function Attendance() {
       };
     });
     setBulkRoster(roster);
-  }, [employees, records, selectedDate, currentHoliday, isSunday]);
+  }, [employees, records, selectedDate, currentHoliday, isSunday, isOffOrHoliday]);
 
   // Table Data
   const tableData = employees.map((emp) => {
@@ -322,13 +331,13 @@ export default function Attendance() {
     else if (currentHoliday) defaultStatus = "Public holiday";
     else if (isSunday) defaultStatus = "Week off";
 
-    const status = beforeJoin ? "-" : (existing?.status || defaultStatus);
-    const checkIn = beforeJoin
+    const status = beforeJoin ? "-" : isOffOrHoliday ? defaultStatus : (existing?.status || defaultStatus);
+    const checkIn = beforeJoin || isOffOrHoliday
       ? "—"
       : existing?.checkIn
       ? dayjs(existing.checkIn).format("hh:mm A")
       : existing?.checkInTime || "—";
-    const checkOut = beforeJoin
+    const checkOut = beforeJoin || isOffOrHoliday
       ? "—"
       : existing?.checkOut
       ? dayjs(existing.checkOut).format("hh:mm A")
@@ -526,15 +535,20 @@ export default function Attendance() {
         return;
       }
 
-      const statusFormatted = modalForm.dayStatus.toLowerCase().replace(/\s+/g, "-");
+      const effectiveDayStatus = modalHoliday
+        ? "Public holiday"
+        : modalIsSunday
+        ? "Week off"
+        : modalForm.dayStatus;
+      const statusFormatted = effectiveDayStatus.toLowerCase().replace(/\s+/g, "-");
 
       const payload = {
         employee: emp._id || emp.id,
         employeeId: emp.employeeId,
         date: modalForm.attendanceDate,
         status: statusFormatted,
-        checkInTime: modalForm.manualCheckInTime,
-        checkOutTime: modalForm.manualCheckOutTime,
+        checkInTime: modalIsOffOrHoliday ? undefined : modalForm.manualCheckInTime,
+        checkOutTime: modalIsOffOrHoliday ? undefined : modalForm.manualCheckOutTime,
         overtimeHours: Number(modalForm.overtimeHours) || 0,
         notes: modalForm.adminNotes,
       };
@@ -571,13 +585,14 @@ export default function Attendance() {
     setSavingRowId(empId);
     const row = bulkRoster[empId] || bulkRoster[emp._id] || bulkRoster[emp.id] || {};
     try {
+      const forcedOffStatus = currentHoliday ? "holiday" : isSunday ? "week-off" : null;
       const payload = {
         employee: empId,
         employeeId: emp.employeeId,
         date: selectedDate,
-        status: row.status || "present",
-        checkInTime: row.checkIn || "09:00",
-        checkOutTime: row.checkOut || "18:00",
+        status: forcedOffStatus || row.status || "present",
+        checkInTime: isOffOrHoliday ? undefined : (row.checkIn || "09:00"),
+        checkOutTime: isOffOrHoliday ? undefined : (row.checkOut || "18:00"),
         overtimeHours: Number(row.overtimeHours) || 0,
         notes: row.notes || "",
       };
@@ -614,14 +629,15 @@ export default function Attendance() {
 
     setBulkSaving(true);
     try {
+      const forcedOffStatus = currentHoliday ? "holiday" : isSunday ? "week-off" : null;
       const records = eligibleEmployees.map((emp) => {
         const row = bulkRoster[emp._id] || {};
         return {
           employee: emp._id,
           employeeId: emp.employeeId,
-          status: row.status || "present",
-          checkIn: row.checkIn ? `${selectedDate}T${row.checkIn}:00` : undefined,
-          checkOut: row.checkOut ? `${selectedDate}T${row.checkOut}:00` : undefined,
+          status: forcedOffStatus || row.status || "present",
+          checkIn: isOffOrHoliday ? undefined : (row.checkIn ? `${selectedDate}T${row.checkIn}:00` : undefined),
+          checkOut: isOffOrHoliday ? undefined : (row.checkOut ? `${selectedDate}T${row.checkOut}:00` : undefined),
           overtimeHours: Number(row.overtimeHours) || 0,
           notes: row.notes || "",
         };
@@ -1044,10 +1060,20 @@ export default function Attendance() {
               </small>
             </div>
             <div className="actions">
-              <button className="btn" onClick={() => handleMarkAllBulk("present")}>
+              <button
+                className="btn"
+                disabled={isOffOrHoliday}
+                title={isOffOrHoliday ? "Disabled on Week Offs & Holidays" : "Mark all eligible employees present"}
+                onClick={() => handleMarkAllBulk("present")}
+              >
                 Mark All Present
               </button>
-              <button className="btn" onClick={() => handleMarkAllBulk("absent")}>
+              <button
+                className="btn"
+                disabled={isOffOrHoliday}
+                title={isOffOrHoliday ? "Disabled on Week Offs & Holidays" : "Mark all eligible employees absent"}
+                onClick={() => handleMarkAllBulk("absent")}
+              >
                 Mark All Absent
               </button>
               <button
@@ -1116,8 +1142,9 @@ export default function Attendance() {
                       </td>
                       <td>
                         <select
-                          disabled={beforeJoin}
-                          value={beforeJoin ? "not-joined" : (entry.status || "present")}
+                          disabled={beforeJoin || isOffOrHoliday}
+                          title={isOffOrHoliday ? "Status is locked on Week Offs & Holidays" : ""}
+                          value={beforeJoin ? "not-joined" : isOffOrHoliday ? (currentHoliday ? "holiday" : "week-off") : (entry.status || "present")}
                           onChange={(e) => {
                             setBulkRoster({
                               ...bulkRoster,
@@ -1138,8 +1165,8 @@ export default function Attendance() {
                       <td>
                         <input
                           type="time"
-                          disabled={beforeJoin}
-                          value={entry.checkIn || "09:00"}
+                          disabled={beforeJoin || isOffOrHoliday}
+                          value={isOffOrHoliday ? "" : (entry.checkIn || "09:00")}
                           onChange={(e) => {
                             setBulkRoster({
                               ...bulkRoster,
@@ -1151,8 +1178,8 @@ export default function Attendance() {
                       <td>
                         <input
                           type="time"
-                          disabled={beforeJoin}
-                          value={entry.checkOut || "18:00"}
+                          disabled={beforeJoin || isOffOrHoliday}
+                          value={isOffOrHoliday ? "" : (entry.checkOut || "18:00")}
                           onChange={(e) => {
                             setBulkRoster({
                               ...bulkRoster,
@@ -1309,21 +1336,26 @@ export default function Attendance() {
                     max={todayStr}
                     placeholder="Attendance date"
                     value={modalForm.attendanceDate}
-                    onChange={(e) => {
+                      onChange={(e) => {
                       const val = e.target.value;
                       if (isFutureDate(val)) {
                         message.warning("Cannot mark attendance for future dates.");
                         setModalForm({ ...modalForm, attendanceDate: todayStr });
                         return;
                       }
-                      setModalForm({ ...modalForm, attendanceDate: val });
+                      const hol = holidays.find((h) => dayjs(h.date).format("YYYY-MM-DD") === val);
+                      const sun = val && dayjs(val).day() === 0;
+                      const autoStatus = hol ? "Public holiday" : sun ? "Week off" : modalForm.dayStatus;
+                      setModalForm({ ...modalForm, attendanceDate: val, dayStatus: autoStatus });
                     }}
                   />
                 </div>
                 <div className="field">
                   <label>Day status</label>
                   <select
-                    value={modalForm.dayStatus}
+                    disabled={modalIsOffOrHoliday}
+                    title={modalIsOffOrHoliday ? "Status is locked on Week Offs & Holidays" : ""}
+                    value={modalHoliday ? "Public holiday" : modalIsSunday ? "Week off" : modalForm.dayStatus}
                     onChange={(e) => setModalForm({ ...modalForm, dayStatus: e.target.value })}
                   >
                     <option>Select option</option>
@@ -1340,8 +1372,9 @@ export default function Attendance() {
                   <label>Manual check-in time</label>
                   <input
                     type="time"
+                    disabled={modalIsOffOrHoliday}
                     placeholder="Manual check-in time"
-                    value={modalForm.manualCheckInTime}
+                    value={modalIsOffOrHoliday ? "" : modalForm.manualCheckInTime}
                     onChange={(e) => setModalForm({ ...modalForm, manualCheckInTime: e.target.value })}
                   />
                 </div>
@@ -1349,8 +1382,9 @@ export default function Attendance() {
                   <label>Manual check-out time</label>
                   <input
                     type="time"
+                    disabled={modalIsOffOrHoliday}
                     placeholder="Manual check-out time"
-                    value={modalForm.manualCheckOutTime}
+                    value={modalIsOffOrHoliday ? "" : modalForm.manualCheckOutTime}
                     onChange={(e) => setModalForm({ ...modalForm, manualCheckOutTime: e.target.value })}
                   />
                 </div>
