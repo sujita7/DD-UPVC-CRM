@@ -121,12 +121,19 @@ function PayrollContent() {
           return aEmpId === emp._id || aEmpId === (emp.id || emp._id) || a.employeeId === emp.employeeId;
         });
 
+        const getAttDateStr = (a) => {
+          if (!a?.date) return "";
+          if (typeof a.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.date.trim())) {
+            return a.date.trim();
+          }
+          return dayjs(a.date).format("YYYY-MM-DD");
+        };
+
         // Deduplicate by date — keep the latest record per date
         const attByDate = new Map();
         rawEmpAtt.forEach((a) => {
-          const dateKey = typeof a.date === "string"
-            ? a.date.slice(0, 10)
-            : dayjs(a.date).format("YYYY-MM-DD");
+          const dateKey = getAttDateStr(a);
+          if (!dateKey) return;
           const existing = attByDate.get(dateKey);
           if (!existing) {
             attByDate.set(dateKey, a);
@@ -189,11 +196,8 @@ function PayrollContent() {
         // 1-Hour Salary = 1-Day Salary ÷ 8 standard working hours
         const oneHourSalary = oneDaySalary > 0 ? (oneDaySalary / 8) : 0;
 
-        // Deduction: Explicit unpaid leaves are always deducted; regular absents only deduct beyond remaining paid leaves
-        const remainingProfileLeaves = Math.max(0, profilePaidLeaves - attPaidLeaves);
-        const paidAbsentDays = Math.min(regularAbsentDays, remainingProfileLeaves);
-        const excessRegularAbsent = Math.max(0, regularAbsentDays - remainingProfileLeaves);
-        const excessAbsentDays = explicitUnpaidDays + excessRegularAbsent;
+        // Deduction: Absent, unpaid-leave, and half-day (0.5) are always deducted; only explicit paid-leave is paid
+        const excessAbsentDays = totalAbsentDays;
         const absentDeduction = Math.round(excessAbsentDays * oneDaySalary);
 
         // Overtime: overtime hours * 1-hour salary (per hour rate)
@@ -206,9 +210,6 @@ function PayrollContent() {
         });
         const pendingAdvances = empAdvances.filter((a) => a.status !== "deducted");
         const advanceDeduction = pendingAdvances.reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
-
-        const getAttDateStr = (a) =>
-          typeof a.date === "string" ? a.date.slice(0, 10) : dayjs(a.date).format("YYYY-MM-DD");
 
         // In Total (cumulative) mode, compute unpaid earnings from joining/start (or day after latest paymentDate)
         if (isTotalMode) {
@@ -241,6 +242,9 @@ function PayrollContent() {
           const unpaidAtt = paidCutOffStr ? empAtt.filter((a) => getAttDateStr(a) > paidCutOffStr) : empAtt;
 
           let totalEarned = 0;
+          let cumPresentDays = 0;
+          let cumHalfDays = 0;
+          let cumPaidLeaves = 0;
           let cumPayableDays = 0;
           let cumUnpaidAbsent = 0;
           let cumOTHours = 0;
@@ -266,26 +270,15 @@ function PayrollContent() {
             const mRegAbsent = mAtt.filter((a) => a.status === "absent" && !isExplicitUnpaid(a)).length + mHalf * 0.5;
             const mPaidLeavesAtt = mAtt.filter((a) => ["paid-leave", "on-leave", "leave"].includes(a.status)).length;
 
-            // Check if latestPaid happened earlier in this same month
-            let remProfileLeaves = profilePaidLeaves;
-            if (paidCutOffStr && paidCutOffStr.startsWith(ym)) {
-              const prePaid = empAtt.filter((a) => getAttDateStr(a).startsWith(ym) && getAttDateStr(a) <= paidCutOffStr);
-              const preLeaves = prePaid.filter((a) => ["paid-leave", "on-leave", "leave"].includes(a.status)).length;
-              const preRegAbs =
-                prePaid.filter((a) => a.status === "absent" && !isExplicitUnpaid(a)).length +
-                prePaid.filter((a) => a.status === "half-day").length * 0.5;
-              remProfileLeaves = Math.max(0, profilePaidLeaves - (preLeaves + preRegAbs));
-            }
-
-            const mRemLeaves = Math.max(0, remProfileLeaves - mPaidLeavesAtt);
-            const mPaidAbs = Math.min(mRegAbsent, mRemLeaves);
-            const mExcessRegAbs = Math.max(0, mRegAbsent - mRemLeaves);
-            const mUnpaidAbs = mExplicitUnpaid + mExcessRegAbs;
-            const mPayable = mPresent + mPaidLeavesAtt + mPaidAbs;
+            const mUnpaidAbs = mExplicitUnpaid + mRegAbsent;
+            const mPayable = mPresent + mPaidLeavesAtt;
             const mOT = mAtt.reduce((s, a) => s + (Number(a.overtimeHours) || 0), 0);
             const mOTAdd = Math.round(mOT * mOneHour);
 
             totalEarned += Math.round(mPayable * mOneDay) + mOTAdd;
+            cumPresentDays += mPresent;
+            cumHalfDays += mHalf;
+            cumPaidLeaves += mPaidLeavesAtt;
             cumPayableDays += mPayable;
             cumUnpaidAbsent += mUnpaidAbs;
             cumOTHours += mOT;
@@ -320,9 +313,9 @@ function PayrollContent() {
             employeeName: `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.name,
             email: emp.email || "",
             monthlySalary,
-            presentDays: cumPayableDays,
-            halfDays,
-            effectivePaidLeaves,
+            presentDays: cumPresentDays,
+            halfDays: cumHalfDays,
+            effectivePaidLeaves: cumPaidLeaves,
             weekOffs: sundaysCount,
             holidayCount,
             totalAbsentDays: cumUnpaidAbsent,
@@ -365,20 +358,8 @@ function PayrollContent() {
               ["paid-leave", "on-leave", "leave"].includes(a.status)
             ).length;
 
-            // Remaining paid leaves after pre-payment usage
-            const preAttPaidLeaves = prePaidAtt.filter((a) =>
-              ["paid-leave", "on-leave", "leave"].includes(a.status)
-            ).length;
-            const preRegularAbsent =
-              prePaidAtt.filter((a) => a.status === "absent" && !isExplicitUnpaid(a)).length +
-              prePaidAtt.filter((a) => a.status === "half-day").length * 0.5;
-            const paidLeavesUsedBefore = Math.min(profilePaidLeaves, preAttPaidLeaves + preRegularAbsent);
-            const remainingPaidLeaves = Math.max(0, profilePaidLeaves - paidLeavesUsedBefore);
-
-            const postRemainingLeaves = Math.max(0, remainingPaidLeaves - postAttPaidLeaves);
-            const postPaidAbsentDays = Math.min(postRegularAbsent, postRemainingLeaves);
-            const postPayableDays = postPresentDays + postAttPaidLeaves + postPaidAbsentDays;
-            const postExcessAbsent = postExplicitUnpaid + Math.max(0, postRegularAbsent - postRemainingLeaves);
+            const postPayableDays = postPresentDays + postAttPaidLeaves;
+            const postExcessAbsent = postExplicitUnpaid + postRegularAbsent;
             const postAbsentDeduction = Math.round(postExcessAbsent * oneDaySalary);
             const postOvertimeHours = postPaidAtt.reduce((sum, a) => sum + (Number(a.overtimeHours) || 0), 0);
             const postOvertimeAddition = Math.round(postOvertimeHours * oneHourSalary);
@@ -413,7 +394,7 @@ function PayrollContent() {
           breakdownNote = "Marked as paid · ₹0 payable until next day";
         } else {
           // Not paid yet — calculate total earned till today
-          const payableDays = presentDays + attPaidLeaves + paidAbsentDays;
+          const payableDays = presentDays + attPaidLeaves;
           const earnedTillToday = Math.round(payableDays * oneDaySalary) + overtimeAddition;
           estimatedSalary = Math.max(0, earnedTillToday - advanceDeduction);
 

@@ -13,6 +13,17 @@ function isBeforeJoiningDate(attDateStr, joinDateVal) {
   return attDateStr < joinStr;
 }
 
+function getLocalTodayStr() {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function isFutureAttendanceDate(attDateStr) {
+  if (!attDateStr) return false;
+  return attDateStr > getLocalTodayStr();
+}
+
 function formatJoinDate(joinDateVal) {
   if (!joinDateVal) return "";
   const d = new Date(joinDateVal);
@@ -135,6 +146,12 @@ router.post("/api/attendance", requireAuth, async (req, res, next) => {
     if (!emp) return res.status(404).json({ error: "NOT_FOUND", message: "Employee not found." });
 
     const rawDateStr = date ? (typeof date === "string" ? date.slice(0, 10) : new Date(date).toISOString().slice(0, 10)) : new Date().toISOString().slice(0, 10);
+    if (isFutureAttendanceDate(rawDateStr)) {
+      return res.status(400).json({
+        error: "VALIDATION_ERROR",
+        message: "Cannot mark attendance for future dates.",
+      });
+    }
     if (isBeforeJoiningDate(rawDateStr, emp.joinDate)) {
       return res.status(400).json({
         error: "VALIDATION_ERROR",
@@ -225,6 +242,12 @@ router.put("/api/attendance/:id", requireAuth, async (req, res, next) => {
     const baseDateStr = date
       ? (typeof date === "string" ? date.slice(0, 10) : new Date(date).toISOString().slice(0, 10))
       : (record.date ? (typeof record.date === "string" ? record.date.slice(0, 10) : new Date(record.date).toLocaleDateString("en-CA")) : new Date().toLocaleDateString("en-CA"));
+    if (isFutureAttendanceDate(baseDateStr)) {
+      return res.status(400).json({
+        error: "VALIDATION_ERROR",
+        message: "Cannot mark attendance for future dates.",
+      });
+    }
     const emp = record.employee ? await Employee.findById(record.employee).lean() : null;
     if (emp && isBeforeJoiningDate(baseDateStr, emp.joinDate)) {
       return res.status(400).json({
@@ -276,6 +299,12 @@ router.post("/api/attendance/bulk", requireAuth, async (req, res, next) => {
     }
 
     const rawDateStr = typeof date === "string" ? date.slice(0, 10) : new Date(date).toISOString().slice(0, 10);
+    if (isFutureAttendanceDate(rawDateStr)) {
+      return res.status(400).json({
+        error: "VALIDATION_ERROR",
+        message: "Cannot mark attendance for future dates.",
+      });
+    }
     const [y, m, d] = rawDateStr.split("-").map(Number);
     const recordDate = new Date(y, m - 1, d, 0, 0, 0, 0);
 

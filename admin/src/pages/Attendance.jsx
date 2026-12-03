@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { attendanceAPI, employeeAPI, holidayAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 
 function statusPill(s) {
   const x = (s || "").toLowerCase();
@@ -30,8 +31,14 @@ function isDateBeforeJoin(dateStr, emp) {
   return Boolean(joinStr && dateStr && dateStr < joinStr);
 }
 
+function isFutureDate(dateStr) {
+  if (!dateStr) return false;
+  return dateStr > dayjs().format("YYYY-MM-DD");
+}
+
 export default function Attendance() {
   const { message } = App.useApp();
+  const todayStr = dayjs().format("YYYY-MM-DD");
   const [activeTab, setActiveTab] = useState("daily"); // "daily" | "bulk" | "holidays"
   const [selectedDate, setSelectedDate] = useState(dayjs().format("YYYY-MM-DD"));
   const [employees, setEmployees] = useState([]);
@@ -381,6 +388,88 @@ export default function Attendance() {
     return row.status.toLowerCase().includes(filterStatus.toLowerCase());
   });
 
+  const handleExportAttendanceExcel = () => {
+    if (!filteredData || filteredData.length === 0) {
+      message.warning("No attendance records available to export.");
+      return;
+    }
+
+    if (historyRange === "daily") {
+      const headers = [
+        "Date",
+        "Employee ID",
+        "Employee Name",
+        "Department",
+        "Check-in",
+        "Check-out",
+        "Day Status",
+        "Overtime (hrs)",
+      ];
+      const rows = filteredData.map((r) => [
+        dayjs(selectedDate).format("DD MMM YYYY"),
+        r.employeeCode || "",
+        r.name || "",
+        r.department || "",
+        r.checkIn || "—",
+        r.checkOut || "—",
+        r.isBeforeJoin ? `- (Joined on ${r.joiningDate})` : r.status || "",
+        Number(r.overtimeHours || 0),
+      ]);
+      downloadExcelCsv(`attendance-daily-${selectedDate}.csv`, headers, rows);
+      message.success(`Exported daily attendance (${selectedDate}) to Excel CSV.`);
+      return;
+    }
+
+    const rangeLabel = historyRange === "lifetime" ? "lifetime" : `last-${historyRange}-days`;
+    const headers = [
+      "Employee ID",
+      "Employee Name",
+      "Department",
+      "Joining Date",
+      "Range Days",
+      "Present Days",
+      "Absent Days",
+      "Half Days",
+      "Leaves",
+      "Week Offs",
+      "Holidays",
+      "Overtime (Days)",
+      "Overtime (Hrs)",
+      "Attendance %",
+    ];
+    const rows = filteredData.map((r) => {
+      const s = r.summary || {};
+      const totalDays = r.totalRangeDays || 30;
+      const recordedDays = (s.present || 0) + (s.halfDay || 0) + (s.leave || 0) + (s.weekOff || 0) + (s.holiday || 0) + (s.absent || 0);
+      const unrecordedAbsent = Math.max(0, totalDays - recordedDays);
+      const totalAbsent = (s.absent || 0) + unrecordedAbsent;
+      const effectivePresent = (s.present || 0) + (s.halfDay || 0) * 0.5;
+      const workingDays = Math.max(1, totalDays - (s.weekOff || 0) - (s.holiday || 0));
+      const pct = Math.min(100, Math.max(0, Math.round((effectivePresent / workingDays) * 100)));
+
+      return [
+        r.employeeCode || "",
+        r.name || "",
+        r.department || "",
+        r.joiningDate || "",
+        totalDays,
+        Number(s.present || 0),
+        totalAbsent,
+        Number(s.halfDay || 0),
+        Number(s.leave || 0),
+        Number(s.weekOff || 0),
+        Number(s.holiday || 0),
+        Number(s.overtimeDays || 0),
+        Number(s.overtimeHours || 0),
+        `${pct}%`,
+      ];
+    });
+    downloadExcelCsv(`attendance-${rangeLabel}-${todayStr}.csv`, headers, rows);
+    message.success(
+      `Exported ${historyRange === "lifetime" ? "Lifetime" : `Previous ${historyRange} Days`} attendance to Excel CSV.`
+    );
+  };
+
   // Open modal for manual add/edit
   const openAddModal = (row = null) => {
     if (row) {
@@ -425,6 +514,11 @@ export default function Attendance() {
         return;
       }
 
+      if (isFutureDate(modalForm.attendanceDate)) {
+        message.error("Cannot mark attendance for future dates.");
+        return;
+      }
+
       if (isDateBeforeJoin(modalForm.attendanceDate, emp)) {
         message.error(
           `Cannot mark attendance for ${emp.firstName || emp.name || emp.employeeId} before their joining date (${dayjs(emp.joinDate).format("DD MMM YYYY")}).`
@@ -463,6 +557,10 @@ export default function Attendance() {
 
   // Bulk Save Single Row
   const handleSaveSingleRow = async (emp) => {
+    if (isFutureDate(selectedDate)) {
+      message.error("Cannot mark attendance for future dates.");
+      return;
+    }
     if (isDateBeforeJoin(selectedDate, emp)) {
       message.error(
         `Cannot mark attendance for ${emp.firstName || emp.name || emp.employeeId} before their joining date (${dayjs(emp.joinDate).format("DD MMM YYYY")}).`
@@ -501,6 +599,10 @@ export default function Attendance() {
 
   // Bulk Save All Employees
   const handleSaveAllBulk = async () => {
+    if (isFutureDate(selectedDate)) {
+      message.error("Cannot mark attendance for future dates.");
+      return;
+    }
     const eligibleEmployees = employees.filter((emp) => !isDateBeforeJoin(selectedDate, emp));
 
     if (eligibleEmployees.length === 0) {
@@ -679,6 +781,10 @@ export default function Attendance() {
               </small>
             </div>
             <div className="actions" style={{ alignItems: "center" }}>
+              <button className="btn" onClick={handleExportAttendanceExcel}>
+                ⬇ Export Excel
+              </button>
+
               {/* Employee Attendance Range Dropdown Option */}
               <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <span style={{ fontSize: 12, fontWeight: 700, color: "var(--navy)" }}>Employee attendance:</span>
@@ -706,8 +812,17 @@ export default function Attendance() {
             {historyRange === "daily" ? (
               <input
                 type="date"
+                max={todayStr}
                 value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (isFutureDate(val)) {
+                    message.warning("Cannot select a future date for attendance.");
+                    setSelectedDate(todayStr);
+                    return;
+                  }
+                  setSelectedDate(val);
+                }}
               />
             ) : (
               <div style={{ fontSize: 12, fontWeight: 700, color: "var(--blue)" }}>
@@ -730,7 +845,7 @@ export default function Attendance() {
                 <option>Half day</option>
               </select>
             )}
-            <button className="btn" onClick={() => message.info("Exporting attendance register...")}>
+            <button className="btn" onClick={handleExportAttendanceExcel}>
               Export register
             </button>
           </div>
@@ -949,8 +1064,17 @@ export default function Attendance() {
             <label style={{ fontSize: 12, fontWeight: 700 }}>Select Roster Date:</label>
             <input
               type="date"
+              max={todayStr}
               value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (isFutureDate(val)) {
+                  message.warning("Cannot mark bulk attendance for future dates.");
+                  setSelectedDate(todayStr);
+                  return;
+                }
+                setSelectedDate(val);
+              }}
             />
           </div>
 
@@ -1182,9 +1306,18 @@ export default function Attendance() {
                   <label>Attendance date</label>
                   <input
                     type="date"
+                    max={todayStr}
                     placeholder="Attendance date"
                     value={modalForm.attendanceDate}
-                    onChange={(e) => setModalForm({ ...modalForm, attendanceDate: e.target.value })}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (isFutureDate(val)) {
+                        message.warning("Cannot mark attendance for future dates.");
+                        setModalForm({ ...modalForm, attendanceDate: todayStr });
+                        return;
+                      }
+                      setModalForm({ ...modalForm, attendanceDate: val });
+                    }}
                   />
                 </div>
                 <div className="field">
