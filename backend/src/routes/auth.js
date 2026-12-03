@@ -16,6 +16,16 @@ import { Admin, CompanySettings } from "../models/index.js";
 const router = Router();
 const passwordResetOtpStore = new Map();
 const FIXED_RESET_EMAIL = "ddupvcwindowssystems@gmail.com";
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+
+function maskEmail(email) {
+  const [local = "", domain = ""] = String(email || "").split("@");
+  if (!local || !domain) return email;
+  if (local.length <= 4) return `${local.slice(0, 1)}***@${domain}`;
+  return `${local.slice(0, 2)}${"*".repeat(local.length - 4)}${local.slice(-2)}@${domain}`;
+}
+
+const MASKED_RESET_EMAIL = maskEmail(FIXED_RESET_EMAIL);
 
 function hashOtp(otp) {
   return crypto.createHash("sha256").update(String(otp)).digest("hex");
@@ -160,6 +170,24 @@ router.post("/api/auth/logout-all", requireAuth, async (req, res, next) => {
  */
 router.post("/api/auth/forgot-password", authRateLimit, async (req, res, next) => {
   try {
+    const existing = passwordResetOtpStore.get(FIXED_RESET_EMAIL);
+    if (
+      existing &&
+      existing.lastSentAt &&
+      Date.now() < existing.expiresAt &&
+      Date.now() - existing.lastSentAt < OTP_RESEND_COOLDOWN_MS
+    ) {
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((OTP_RESEND_COOLDOWN_MS - (Date.now() - existing.lastSentAt)) / 1000)
+      );
+      return res.status(429).json({
+        error: "OTP_COOLDOWN",
+        retryAfterSeconds,
+        message: `An OTP was already sent to ${MASKED_RESET_EMAIL}. Please wait ${retryAfterSeconds}s before requesting another OTP.`,
+      });
+    }
+
     const target = await resolvePrimaryActiveAdmin();
     if (!target) {
       return res.status(404).json({
@@ -173,6 +201,7 @@ router.post("/api/auth/forgot-password", authRateLimit, async (req, res, next) =
       adminId: target.adminId,
       otpHash: hashOtp(otp),
       expiresAt: Date.now() + 10 * 60 * 1000,
+      lastSentAt: Date.now(),
       attempts: 0,
       verified: false,
       resetToken: null,
@@ -198,8 +227,9 @@ router.post("/api/auth/forgot-password", authRateLimit, async (req, res, next) =
 
     return res.json({
       ok: true,
-      email: FIXED_RESET_EMAIL,
-      message: `A 6-digit OTP has been sent to ${FIXED_RESET_EMAIL}.`,
+      email: MASKED_RESET_EMAIL,
+      cooldownSeconds: Math.ceil(OTP_RESEND_COOLDOWN_MS / 1000),
+      message: `A 6-digit OTP has been sent to ${MASKED_RESET_EMAIL}.`,
     });
   } catch (error) {
     return next(error);

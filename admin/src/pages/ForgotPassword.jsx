@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { BusyIndicator } from "@ui5/webcomponents-react/BusyIndicator";
 import { Input as Ui5Input } from "@ui5/webcomponents-react/Input";
@@ -9,11 +9,20 @@ import { useAuth } from "../context/AuthContext";
 
 const TARGET_OTP_EMAIL = "ddupvcwindowssystems@gmail.com";
 
+function maskEmail(email) {
+  const [local = "", domain = ""] = String(email || "").split("@");
+  if (!local || !domain) return email;
+  if (local.length <= 4) return `${local.slice(0, 1)}***@${domain}`;
+  return `${local.slice(0, 2)}${"*".repeat(local.length - 4)}${local.slice(-2)}@${domain}`;
+}
+
+const MASKED_OTP_EMAIL = maskEmail(TARGET_OTP_EMAIL);
+
 export default function ForgotPassword() {
   const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
 
-  const [step, setStep] = useState("otp"); // "otp" | "reset"
+  const [step, setStep] = useState("request"); // "request" | "otp" | "reset"
   const [otp, setOtp] = useState("");
   const [resetToken, setResetToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -21,28 +30,38 @@ export default function ForgotPassword() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
-  const autoSentRef = useRef(false);
+  const [cooldown, setCooldown] = useState(0);
 
-  const handleSendOtp = async () => {
+  useEffect(() => {
+    if (cooldown <= 0) return undefined;
+    const timer = setInterval(() => {
+      setCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldown]);
+
+  const handleSendOtp = async (e) => {
+    if (e) e.preventDefault();
+    if (loading || cooldown > 0) return;
     setLoading(true);
     setErrorMsg("");
     setSuccessMsg("");
     try {
       const res = await authAPI.forgotPassword({});
-      setSuccessMsg(res.data?.message || `A 6-digit OTP has been sent to ${TARGET_OTP_EMAIL}.`);
+      setStep("otp");
+      setCooldown(res.data?.cooldownSeconds || 60);
+      setSuccessMsg(res.data?.message || `A 6-digit OTP has been sent to ${MASKED_OTP_EMAIL}.`);
     } catch (err) {
+      const retryAfter = err.response?.data?.retryAfterSeconds;
+      if (retryAfter) {
+        setStep("otp");
+        setCooldown(Number(retryAfter));
+      }
       setErrorMsg(err.response?.data?.message || "Failed to send OTP. Please try again.");
     } finally {
       setLoading(false);
     }
   };
-
-  useEffect(() => {
-    if (!isAuthenticated && !autoSentRef.current) {
-      autoSentRef.current = true;
-      handleSendOtp();
-    }
-  }, [isAuthenticated]);
 
   if (isAuthenticated) {
     return <Navigate to="/dashboard" replace />;
@@ -101,10 +120,17 @@ export default function ForgotPassword() {
     }
   };
 
-  const stepTitle = step === "otp" ? "OTP Verification" : "Reset Password";
+  const stepTitle =
+    step === "request"
+      ? "Forgot Password"
+      : step === "otp"
+      ? "OTP Verification"
+      : "Reset Password";
   const stepSubtitle =
-    step === "otp"
-      ? `Enter the 6-digit OTP sent to ${TARGET_OTP_EMAIL}`
+    step === "request"
+      ? `Send a 6-digit verification OTP to ${MASKED_OTP_EMAIL}`
+      : step === "otp"
+      ? `Enter the 6-digit OTP sent to ${MASKED_OTP_EMAIL}`
       : "Create a new password for your account";
 
   return (
@@ -122,7 +148,7 @@ export default function ForgotPassword() {
       }}
     >
       <form
-        onSubmit={step === "otp" ? handleVerifyOtp : handleResetPassword}
+        onSubmit={step === "request" ? handleSendOtp : step === "otp" ? handleVerifyOtp : handleResetPassword}
         autoComplete="off"
         style={{
           position: "relative",
@@ -196,6 +222,32 @@ export default function ForgotPassword() {
           )}
 
           <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
+            {step === "request" && (
+              <>
+                <div
+                  style={{
+                    backgroundColor: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    borderRadius: "8px",
+                    padding: "0.85rem 1rem",
+                    fontSize: "0.85rem",
+                    color: "#334155",
+                    textAlign: "center",
+                  }}
+                >
+                  Verification OTP will be sent to <b>{MASKED_OTP_EMAIL}</b>
+                </div>
+                <Ui5Button
+                  design="Emphasized"
+                  onClick={handleSendOtp}
+                  disabled={loading}
+                  style={{ width: "100%", height: "2.5rem", fontSize: "0.95rem", fontWeight: 600 }}
+                >
+                  Send OTP
+                </Ui5Button>
+              </>
+            )}
+
             {step === "otp" && (
               <>
                 <div>
@@ -223,10 +275,17 @@ export default function ForgotPassword() {
                   <button
                     type="button"
                     onClick={handleSendOtp}
-                    disabled={loading}
-                    style={{ background: "none", border: "none", color: "#0a6ed1", fontWeight: 600, cursor: "pointer", padding: 0 }}
+                    disabled={loading || cooldown > 0}
+                    style={{
+                      background: "none",
+                      border: "none",
+                      color: loading || cooldown > 0 ? "#94a3b8" : "#0a6ed1",
+                      fontWeight: 600,
+                      cursor: loading || cooldown > 0 ? "not-allowed" : "pointer",
+                      padding: 0,
+                    }}
                   >
-                    Resend OTP
+                    {cooldown > 0 ? `Resend OTP (${cooldown}s)` : "Resend OTP"}
                   </button>
                 </div>
               </>
