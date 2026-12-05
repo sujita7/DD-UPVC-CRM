@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Expense } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 
 const router = Router();
 
@@ -131,9 +132,8 @@ router.post("/api/expenses", requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: "VALIDATION_ERROR", message: "Valid expense price/amount is required." });
     }
 
-    const count = await Expense.countDocuments();
     const year = new Date().getFullYear();
-    const expenseId = `EXP-${year}-${String(count + 1).padStart(4, "0")}`;
+    const expenseId = await generateNextCode(Expense, "expenseId", `EXP-${year}-`, 4);
 
     const parsedDate = expenseDate ? new Date(expenseDate) : new Date();
 

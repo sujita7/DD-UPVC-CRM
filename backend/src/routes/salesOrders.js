@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { SalesOrder, Customer, Quotation } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 
 const router = Router();
 
@@ -74,8 +75,9 @@ router.post("/api/sales-orders", requireAuth, async (req, res, next) => {
     const customer = await Customer.findById(customerId).lean();
     if (!customer) return res.status(404).json({ error: "NOT_FOUND", message: "Customer not found." });
 
-    const count = await SalesOrder.countDocuments();
-    const orderNumber = rest.orderNumber || `SO-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+    const orderNumber =
+      rest.orderNumber ||
+      (await generateNextCode(SalesOrder, "orderNumber", `SO-${new Date().getFullYear()}-`, 4));
 
     const order = new SalesOrder({
       ...rest,

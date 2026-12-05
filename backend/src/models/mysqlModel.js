@@ -260,25 +260,36 @@ export class MySQLModel {
   }
 
   // Create an instance
-  createInstance(data = {}) {
+  createInstance(data = {}, isExisting = false) {
     const self = this;
     const instance = { ...data };
     instance.id = instance.id || instance._id || uuidv4();
     instance._id = instance.id;
+    let persisted = Boolean(isExisting);
 
     instance.save = async function () {
       const serialized = await self._serializeRow(this);
       const cols = Object.keys(serialized);
       const vals = Object.values(serialized);
-      const placeholders = cols.map(() => "?").join(", ");
-      const updates = cols.filter(c => c !== "id").map(c => `\`${c}\` = VALUES(\`${c}\`)`).join(", ");
 
-      const sql = `
-        INSERT INTO \`${self.tableName}\` (${cols.map(c => `\`${c}\``).join(", ")})
-        VALUES (${placeholders})
-        ON DUPLICATE KEY UPDATE ${updates || `id=id`}
-      `;
-      await self.pool.query(sql, vals);
+      if (persisted) {
+        const updateCols = cols.filter((c) => c !== "id");
+        if (updateCols.length > 0) {
+          const setSQL = updateCols.map((c) => `\`${c}\` = ?`).join(", ");
+          const updateVals = updateCols.map((c) => serialized[c]);
+          updateVals.push(this.id);
+          await self.pool.query(
+            `UPDATE \`${self.tableName}\` SET ${setSQL} WHERE id = ?`,
+            updateVals
+          );
+        }
+      } else {
+        const placeholders = cols.map(() => "?").join(", ");
+        const sql = `INSERT INTO \`${self.tableName}\` (${cols.map((c) => `\`${c}\``).join(", ")}) VALUES (${placeholders})`;
+        await self.pool.query(sql, vals);
+        persisted = true;
+      }
+
       return self._parseRow(this);
     };
 
@@ -404,9 +415,9 @@ export class MySQLModel {
     }
 
     if (isSingle) {
-      return parsed.length > 0 ? this.createInstance(parsed[0]) : null;
+      return parsed.length > 0 ? this.createInstance(parsed[0], true) : null;
     }
-    return parsed.map(p => this.createInstance(p));
+    return parsed.map(p => this.createInstance(p, true));
   }
 
   async _populateRows(rows, pathKey, selectFields) {

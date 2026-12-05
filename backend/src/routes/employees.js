@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Employee } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 
 const router = Router();
 
@@ -97,8 +98,7 @@ router.post("/api/employees", requireAuth, async (req, res, next) => {
         });
       }
     } else {
-      const count = await Employee.countDocuments();
-      data.employeeId = `EMP${String(count + 1).padStart(4, "0")}`;
+      data.employeeId = await generateNextCode(Employee, "employeeId", "EMP", 4);
     }
 
     // Check for duplicate phone

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Quotation, Customer, Invoice, CompanySettings } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 import { sendQuotationEmail } from "../services/emailService.js";
 
 const router = Router();
@@ -80,8 +81,9 @@ router.post("/api/quotations", requireAuth, async (req, res, next) => {
     const customer = await Customer.findById(customerId).lean();
     if (!customer) return res.status(404).json({ error: "NOT_FOUND", message: "Customer not found." });
 
-    const count = await Quotation.countDocuments();
-    const quotationNumber = rest.quotationNumber || `QT-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+    const quotationNumber =
+      rest.quotationNumber ||
+      (await generateNextCode(Quotation, "quotationNumber", `QT-${new Date().getFullYear()}-`, 4));
 
     const quotation = new Quotation({
       quotationNumber,
@@ -152,8 +154,9 @@ router.post("/api/quotations/:id/convert-to-invoice", requireAuth, async (req, r
     } catch (e) {}
 
     const invPrefix = companySettings?.invoicePrefix || "INV-";
-    const count = await Invoice.countDocuments();
-    const invoiceNumber = overrides.invoiceNumber || `${invPrefix}${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+    const invoiceNumber =
+      overrides.invoiceNumber ||
+      (await generateNextCode(Invoice, "invoiceNumber", `${invPrefix}${new Date().getFullYear()}-`, 4));
 
     // Normalize window items
     const rawItems = quotation.items || quotation.lineItems || [];

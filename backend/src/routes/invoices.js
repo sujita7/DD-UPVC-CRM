@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Invoice, Customer, Payment } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 import { sendInvoiceEmail } from "../services/emailService.js";
 
 const router = Router();
@@ -94,9 +95,10 @@ router.post("/api/invoices", requireAuth, async (req, res, next) => {
     const customer = await Customer.findById(customerId).lean();
     if (!customer) return res.status(404).json({ error: "NOT_FOUND", message: "Customer not found." });
 
-    const count = await Invoice.countDocuments();
     const prefix = rest.invoiceType === "proforma" ? "PI" : "INV";
-    const invoiceNumber = rest.invoiceNumber || `${prefix}-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+    const invoiceNumber =
+      rest.invoiceNumber ||
+      (await generateNextCode(Invoice, "invoiceNumber", `${prefix}-${new Date().getFullYear()}-`, 4));
 
     const isSettled =
       rest.paymentStatus === "settle" ||

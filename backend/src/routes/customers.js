@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Customer, Invoice } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 
 const router = Router();
 
@@ -94,8 +95,7 @@ router.post("/api/customers", requireAuth, async (req, res, next) => {
       data.name = data.companyName || "Unnamed Customer";
     }
     if (!data.customerId) {
-      const count = await Customer.countDocuments();
-      data.customerId = `CUST-${String(count + 1).padStart(4, "0")}`;
+      data.customerId = await generateNextCode(Customer, "customerId", "CUST-", 4);
     }
     const customer = new Customer(data);
     await customer.save();
@@ -121,16 +121,11 @@ router.put("/api/customers/:id", requireAuth, async (req, res, next) => {
 });
 
 // DELETE /api/customers/:id
-router.delete("/api/customers/:id", requireAuth, async (req, res, next) => {
-  try {
-    const customer = await Customer.findById(req.params.id);
-    if (!customer) return res.status(404).json({ error: "NOT_FOUND", message: "Customer not found." });
-
-    await Customer.findByIdAndDelete(req.params.id);
-    return res.json({ ok: true, message: "Customer deleted successfully.", customer });
-  } catch (error) {
-    return next(error);
-  }
+router.delete("/api/customers/:id", requireAuth, async (req, res) => {
+  return res.status(403).json({
+    error: "FORBIDDEN",
+    message: "Customers cannot be deleted to preserve sales orders and invoices. Please mark the customer as inactive instead.",
+  });
 });
 
 export default router;

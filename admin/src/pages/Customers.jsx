@@ -128,16 +128,19 @@ export default function Customers() {
     }
   };
 
-  const handleDelete = async (customer) => {
-    const custId = customer?._id || customer?.id || customer;
+  const handleToggleStatus = async (customer) => {
+    const custId = customer?._id || customer?.id;
     if (!custId) return;
-    if (!window.confirm(`Are you sure you want to delete customer "${customer?.companyName || customer?.name || "this account"}"?`)) return;
+    const isCurrentlyActive = (customer.status || "active").toLowerCase() === "active";
+    const nextStatus = isCurrentlyActive ? "inactive" : "active";
     try {
-      await customerAPI.delete(custId);
-      message.success("Customer deleted.");
+      await customerAPI.update(custId, { status: nextStatus });
+      message.success(
+        `Customer "${customer.companyName || customer.name}" marked as ${nextStatus}.`
+      );
       fetchCustomers();
     } catch (err) {
-      message.error(err.response?.data?.message || "Failed to delete customer.");
+      message.error(err.response?.data?.message || "Failed to update customer status.");
     }
   };
 
@@ -354,10 +357,18 @@ export default function Customers() {
                         </button>
                         <button
                           className="btn"
-                          style={{ padding: "6px 9px", color: "var(--red)" }}
-                          onClick={() => handleDelete(r)}
+                          style={{
+                            padding: "6px 9px",
+                            color: (r.status || "active").toLowerCase() === "active" ? "var(--amber)" : "var(--green)",
+                          }}
+                          title={
+                            (r.status || "active").toLowerCase() === "active"
+                              ? "Mark customer inactive (preserves sales orders & invoices)"
+                              : "Activate customer"
+                          }
+                          onClick={() => handleToggleStatus(r)}
                         >
-                          ✕
+                          {(r.status || "active").toLowerCase() === "active" ? "Mark Inactive" : "Activate"}
                         </button>
                       </div>
                     </td>

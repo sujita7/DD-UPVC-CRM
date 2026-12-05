@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Supplier } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 
 const router = Router();
 
@@ -58,8 +59,7 @@ router.post("/api/suppliers", requireAuth, async (req, res, next) => {
       data.name = data.companyName || "Unnamed Supplier";
     }
     if (!data.supplierId) {
-      const count = await Supplier.countDocuments();
-      data.supplierId = `SUPP-${String(count + 1).padStart(4, "0")}`;
+      data.supplierId = await generateNextCode(Supplier, "supplierId", "SUPP-", 4);
     }
     const supplier = new Supplier(data);
     await supplier.save();
