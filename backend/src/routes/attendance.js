@@ -37,6 +37,26 @@ async function getOffOrHolidayStatus(dateStr) {
   return null;
 }
 
+function computeWorkHours(checkInDate, checkOutDate) {
+  if (!checkInDate || !checkOutDate) return 0;
+  const startMs = checkInDate.getTime();
+  const endMs = checkOutDate.getTime();
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs <= startMs) return 0;
+  return Math.round(((endMs - startMs) / 3600000) * 100) / 100;
+}
+
+function normalizeTimeStr(timeStr, rawDateTime) {
+  if (typeof timeStr === "string" && /^\d{1,2}:\d{2}/.test(timeStr.trim())) {
+    const [hh, mm] = timeStr.trim().split(":");
+    return `${String(Number(hh)).padStart(2, "0")}:${String(Number(mm)).padStart(2, "0")}`;
+  }
+  if (typeof rawDateTime === "string") {
+    const m = rawDateTime.match(/T(\d{2}:\d{2})/);
+    if (m) return m[1];
+  }
+  return "";
+}
+
 function formatJoinDate(joinDateVal) {
   if (!joinDateVal) return "";
   const d = new Date(joinDateVal);
@@ -255,43 +275,44 @@ router.post("/api/attendance", requireAuth, async (req, res, next) => {
       statusMap[status] ||
       status.toLowerCase().replace(/\s+/g, "-");
 
+    const rawInTime = req.body?.checkInTime ?? rest?.checkInTime;
+    const rawOutTime = req.body?.checkOutTime ?? rest?.checkOutTime;
+    const inTimeStr = forcedOffStatus ? "" : normalizeTimeStr(rawInTime, checkIn);
+    const outTimeStr = forcedOffStatus ? "" : normalizeTimeStr(rawOutTime, checkOut);
+
     let parsedCheckIn =
       !forcedOffStatus && checkIn ? new Date(checkIn) : undefined;
-    if (
-      !forcedOffStatus &&
-      !parsedCheckIn &&
-      (req.body?.checkInTime || rest?.checkInTime)
-    ) {
-      const t = req.body?.checkInTime || rest?.checkInTime;
-      const [hh, mm] = t.split(":").map(Number);
+    if (!forcedOffStatus && !parsedCheckIn && inTimeStr) {
+      const [hh, mm] = inTimeStr.split(":").map(Number);
       parsedCheckIn = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
     }
 
     let parsedCheckOut =
       !forcedOffStatus && checkOut ? new Date(checkOut) : undefined;
-    if (
-      !forcedOffStatus &&
-      !parsedCheckOut &&
-      (req.body?.checkOutTime || rest?.checkOutTime)
-    ) {
-      const t = req.body?.checkOutTime || rest?.checkOutTime;
-      const [hh, mm] = t.split(":").map(Number);
+    if (!forcedOffStatus && !parsedCheckOut && outTimeStr) {
+      const [hh, mm] = outTimeStr.split(":").map(Number);
       parsedCheckOut = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
     }
+
+    const validIn =
+      parsedCheckIn && !isNaN(parsedCheckIn.getTime())
+        ? parsedCheckIn
+        : undefined;
+    const validOut =
+      parsedCheckOut && !isNaN(parsedCheckOut.getTime())
+        ? parsedCheckOut
+        : undefined;
 
     const attendanceData = {
       employee: emp.id || emp._id,
       employeeId: emp.employeeId,
       date: recordDate,
       status: normalizedStatus,
-      checkIn:
-        parsedCheckIn && !isNaN(parsedCheckIn.getTime())
-          ? parsedCheckIn
-          : undefined,
-      checkOut:
-        parsedCheckOut && !isNaN(parsedCheckOut.getTime())
-          ? parsedCheckOut
-          : undefined,
+      checkIn: validIn,
+      checkOut: validOut,
+      checkInTime: inTimeStr || null,
+      checkOutTime: outTimeStr || null,
+      workHours: forcedOffStatus ? 0 : computeWorkHours(validIn, validOut),
       overtimeHours: Number(overtimeHours) || 0,
       overtimePayRate: Number(overtimePayRate) || 15,
       notes: notes || adminNotes || "",
@@ -385,28 +406,41 @@ router.put("/api/attendance/:id", requireAuth, async (req, res, next) => {
       record.status = forcedOffStatus;
       record.checkIn = null;
       record.checkOut = null;
+      record.checkInTime = null;
+      record.checkOutTime = null;
+      record.workHours = 0;
     } else {
-      if (checkIn !== undefined) {
-        record.checkIn = checkIn ? new Date(checkIn) : undefined;
-      } else if (checkInTime !== undefined) {
-        if (checkInTime) {
-          const [hh, mm] = checkInTime.split(":").map(Number);
+      if (checkInTime !== undefined) {
+        const normIn = normalizeTimeStr(checkInTime, null);
+        record.checkInTime = normIn || null;
+        if (normIn) {
+          const [hh, mm] = normIn.split(":").map(Number);
           record.checkIn = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
         } else {
           record.checkIn = null;
         }
+      } else if (checkIn !== undefined) {
+        record.checkIn = checkIn ? new Date(checkIn) : undefined;
+        record.checkInTime = normalizeTimeStr(null, checkIn) || null;
       }
 
-      if (checkOut !== undefined) {
-        record.checkOut = checkOut ? new Date(checkOut) : undefined;
-      } else if (checkOutTime !== undefined) {
-        if (checkOutTime) {
-          const [hh, mm] = checkOutTime.split(":").map(Number);
+      if (checkOutTime !== undefined) {
+        const normOut = normalizeTimeStr(checkOutTime, null);
+        record.checkOutTime = normOut || null;
+        if (normOut) {
+          const [hh, mm] = normOut.split(":").map(Number);
           record.checkOut = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
         } else {
           record.checkOut = null;
         }
+      } else if (checkOut !== undefined) {
+        record.checkOut = checkOut ? new Date(checkOut) : undefined;
+        record.checkOutTime = normalizeTimeStr(null, checkOut) || null;
       }
+
+      const inDate = record.checkIn ? new Date(record.checkIn) : null;
+      const outDate = record.checkOut ? new Date(record.checkOut) : null;
+      record.workHours = computeWorkHours(inDate, outDate);
     }
 
     await record.save();
@@ -502,12 +536,19 @@ router.post("/api/attendance/bulk", requireAuth, async (req, res, next) => {
           statusMap[rawStatus] ||
           rawStatus.toLowerCase().replace(/\s+/g, "-");
 
+        const inTimeStr = forcedOffStatus
+          ? ""
+          : normalizeTimeStr(record.checkInTime, record.checkIn);
+        const outTimeStr = forcedOffStatus
+          ? ""
+          : normalizeTimeStr(record.checkOutTime, record.checkOut);
+
         let parsedIn =
           !forcedOffStatus && record.checkIn
             ? new Date(record.checkIn)
             : undefined;
-        if (!forcedOffStatus && !parsedIn && record.checkInTime) {
-          const [hh, mm] = record.checkInTime.split(":").map(Number);
+        if (!forcedOffStatus && !parsedIn && inTimeStr) {
+          const [hh, mm] = inTimeStr.split(":").map(Number);
           parsedIn = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
         }
 
@@ -515,10 +556,15 @@ router.post("/api/attendance/bulk", requireAuth, async (req, res, next) => {
           !forcedOffStatus && record.checkOut
             ? new Date(record.checkOut)
             : undefined;
-        if (!forcedOffStatus && !parsedOut && record.checkOutTime) {
-          const [hh, mm] = record.checkOutTime.split(":").map(Number);
+        if (!forcedOffStatus && !parsedOut && outTimeStr) {
+          const [hh, mm] = outTimeStr.split(":").map(Number);
           parsedOut = new Date(y, m - 1, d, hh || 0, mm || 0, 0, 0);
         }
+
+        const validIn =
+          parsedIn && !isNaN(parsedIn.getTime()) ? parsedIn : undefined;
+        const validOut =
+          parsedOut && !isNaN(parsedOut.getTime()) ? parsedOut : undefined;
 
         await Attendance.findOneAndUpdate(
           { employee: emp.id || emp._id, date: recordDate },
@@ -528,12 +574,11 @@ router.post("/api/attendance/bulk", requireAuth, async (req, res, next) => {
               employeeId: emp.employeeId,
               date: recordDate,
               status: normalizedStatus,
-              checkIn:
-                parsedIn && !isNaN(parsedIn.getTime()) ? parsedIn : undefined,
-              checkOut:
-                parsedOut && !isNaN(parsedOut.getTime())
-                  ? parsedOut
-                  : undefined,
+              checkIn: validIn,
+              checkOut: validOut,
+              checkInTime: inTimeStr || null,
+              checkOutTime: outTimeStr || null,
+              workHours: forcedOffStatus ? 0 : computeWorkHours(validIn, validOut),
               overtimeHours: Number(record.overtimeHours) || 0,
               markedBy: req.admin._id,
               notes: record.notes || "",

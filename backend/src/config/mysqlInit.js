@@ -548,6 +548,9 @@ export async function initMySQLTables(pool) {
     await safeAddColumn("payrolls", "advanceDeduction", "DECIMAL(15,2) DEFAULT 0");
 
     await safeAddColumn("sales_orders", "productionNotes", "TEXT");
+
+    await safeAddColumn("attendances", "checkInTime", "VARCHAR(20)");
+    await safeAddColumn("attendances", "checkOutTime", "VARCHAR(20)");
     await safeAddColumn("sales_orders", "productionStage", "VARCHAR(100)");
     await safeAddColumn("sales_orders", "supervisorName", "VARCHAR(191)");
     await safeAddColumn("sales_orders", "supervisorSign", "VARCHAR(191)");

@@ -36,6 +36,30 @@ function isFutureDate(dateStr) {
   return dateStr > dayjs().format("YYYY-MM-DD");
 }
 
+function getRecordHHMM(rec, kind) {
+  if (!rec) return "";
+  const strField = kind === "in" ? rec.checkInTime : rec.checkOutTime;
+  if (typeof strField === "string" && /^\d{1,2}:\d{2}/.test(strField.trim())) {
+    const [hh, mm] = strField.trim().split(":");
+    return `${String(Number(hh)).padStart(2, "0")}:${String(Number(mm)).padStart(2, "0")}`;
+  }
+  const dtField = kind === "in" ? rec.checkIn : rec.checkOut;
+  if (dtField) {
+    const d = dayjs(dtField);
+    if (d.isValid()) return d.format("HH:mm");
+  }
+  return "";
+}
+
+function formatTime12h(hhmm) {
+  if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return hhmm || "—";
+  const [hStr, mStr] = hhmm.split(":");
+  const h = Number(hStr);
+  const ampm = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${String(h12).padStart(2, "0")}:${mStr} ${ampm}`;
+}
+
 export default function Attendance() {
   const { message } = App.useApp();
   const todayStr = dayjs().format("YYYY-MM-DD");
@@ -337,12 +361,8 @@ export default function Attendance() {
         status: isOffOrHoliday
           ? defaultStatus
           : existing?.status || defaultStatus,
-        checkIn: existing?.checkIn
-          ? dayjs(existing.checkIn).format("HH:mm")
-          : existing?.checkInTime || "09:00",
-        checkOut: existing?.checkOut
-          ? dayjs(existing.checkOut).format("HH:mm")
-          : existing?.checkOutTime || "18:00",
+        checkIn: existing ? getRecordHHMM(existing, "in") : "09:00",
+        checkOut: existing ? getRecordHHMM(existing, "out") : "18:00",
         overtimeHours: existing?.overtimeHours || 0,
         notes: existing?.notes || "",
         recordId: existing?._id,
@@ -379,18 +399,20 @@ export default function Attendance() {
       : isOffOrHoliday
         ? defaultStatus
         : existing?.status || defaultStatus;
+    const rawInHHMM = existing ? getRecordHHMM(existing, "in") : "";
+    const rawOutHHMM = existing ? getRecordHHMM(existing, "out") : "";
     const checkIn =
       beforeJoin || isOffOrHoliday
         ? "—"
-        : existing?.checkIn
-          ? dayjs(existing.checkIn).format("hh:mm A")
-          : existing?.checkInTime || "—";
+        : rawInHHMM
+          ? formatTime12h(rawInHHMM)
+          : "—";
     const checkOut =
       beforeJoin || isOffOrHoliday
         ? "—"
-        : existing?.checkOut
-          ? dayjs(existing.checkOut).format("hh:mm A")
-          : existing?.checkOutTime || "—";
+        : rawOutHHMM
+          ? formatTime12h(rawOutHHMM)
+          : "—";
 
     const summary = historySummary[emp._id] || {
       present: 0,
@@ -433,12 +455,8 @@ export default function Attendance() {
       isBeforeJoin: beforeJoin,
       checkIn,
       checkOut,
-      checkInTime: existing?.checkIn
-        ? dayjs(existing.checkIn).format("HH:mm")
-        : existing?.checkInTime || "09:00",
-      checkOutTime: existing?.checkOut
-        ? dayjs(existing.checkOut).format("HH:mm")
-        : existing?.checkOutTime || "18:00",
+      checkInTime: rawInHHMM || "09:00",
+      checkOutTime: rawOutHHMM || "18:00",
       overtimeHours: beforeJoin ? 0 : existing?.overtimeHours || 0,
       adminNotes: existing?.notes || existing?.adminNotes || "",
       recordId: existing?._id,
@@ -739,16 +757,8 @@ export default function Attendance() {
           employee: emp._id,
           employeeId: emp.employeeId,
           status: forcedOffStatus || row.status || "present",
-          checkIn: isOffOrHoliday
-            ? undefined
-            : row.checkIn
-              ? `${selectedDate}T${row.checkIn}:00`
-              : undefined,
-          checkOut: isOffOrHoliday
-            ? undefined
-            : row.checkOut
-              ? `${selectedDate}T${row.checkOut}:00`
-              : undefined,
+          checkInTime: isOffOrHoliday ? "" : (row.checkIn ?? ""),
+          checkOutTime: isOffOrHoliday ? "" : (row.checkOut ?? ""),
           overtimeHours: Number(row.overtimeHours) || 0,
           notes: row.notes || "",
         };
@@ -1000,10 +1010,10 @@ export default function Attendance() {
               calStats.absent++;
             }
 
-            if (rec.checkIn) checkInTxt = dayjs(rec.checkIn).format("hh:mm A");
-            else if (rec.checkInTime) checkInTxt = rec.checkInTime;
-            if (rec.checkOut) checkOutTxt = dayjs(rec.checkOut).format("hh:mm A");
-            else if (rec.checkOutTime) checkOutTxt = rec.checkOutTime;
+            const inHHMM = getRecordHHMM(rec, "in");
+            const outHHMM = getRecordHHMM(rec, "out");
+            if (inHHMM) checkInTxt = formatTime12h(inHHMM);
+            if (outHHMM) checkOutTxt = formatTime12h(outHHMM);
           } else {
             statusLabel = "Absent";
             pillClass = "red";
