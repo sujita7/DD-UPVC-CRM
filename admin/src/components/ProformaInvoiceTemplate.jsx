@@ -24,7 +24,7 @@ function extractAddressString(addr) {
   return String(addr);
 }
 
-export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, type = "proforma", onClose, onRefresh, settings: propSettings }) {
+export default function ProformaInvoiceTemplate({ proforma, dispatch, quotation, invoice, type = "proforma", onClose, onRefresh, settings: propSettings }) {
   const { message, modal } = App.useApp();
   const printRef = useRef(null);
   const [settings, setSettings] = useState(propSettings || null);
@@ -50,14 +50,25 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
     };
   }, []);
 
-  const doc = quotation || proforma || invoice;
+  const doc = quotation || proforma || dispatch || invoice;
   if (!doc) return null;
 
-  const isInvoice = type === "invoice" || (doc.invoiceNumber && !doc.invoiceNumber.startsWith("PI-") && type !== "proforma" && type !== "quotation");
-  const isQuote = type === "quotation" || (Boolean(quotation) && type !== "invoice" && type !== "proforma") || (Boolean(doc.quotationNumber) && !doc.invoiceNumber && type !== "invoice");
-  const isProforma = !isQuote && !isInvoice;
-  const docTitle = isQuote ? "QUOTATION" : isInvoice ? "TAX INVOICE" : "PROFORMA INVOICE";
-  const docTypeLabel = isQuote ? "Quotation" : isInvoice ? "Tax Invoice" : "Proforma Invoice";
+  const isDispatch =
+    type === "dispatch" ||
+    doc.invoiceType === "dispatch" ||
+    Boolean(doc.invoiceNumber && doc.invoiceNumber.startsWith("DP-"));
+  const isInvoice =
+    !isDispatch &&
+    (type === "invoice" ||
+      (doc.invoiceNumber && !doc.invoiceNumber.startsWith("PI-") && type !== "proforma" && type !== "quotation"));
+  const isQuote =
+    !isDispatch &&
+    (type === "quotation" ||
+      (Boolean(quotation) && type !== "invoice" && type !== "proforma") ||
+      (Boolean(doc.quotationNumber) && !doc.invoiceNumber && type !== "invoice"));
+  const isProforma = !isQuote && !isInvoice && !isDispatch;
+  const docTitle = isDispatch ? "DISPATCH" : isQuote ? "QUOTATION" : isInvoice ? "TAX INVOICE" : "PROFORMA INVOICE";
+  const docTypeLabel = isDispatch ? "Dispatch" : isQuote ? "Quotation" : isInvoice ? "Tax Invoice" : "Proforma Invoice";
 
   const cust = doc.customerSnapshot || doc.customer || {};
   let billing = cust.billingAddress;
@@ -168,12 +179,13 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
   // Filter ONLY valid configured raw materials
   const validRawMaterials = rawMaterialsList.filter((rm) => {
     const hasDesc = Boolean(rm.description && rm.description.trim());
-    const hasMeter = Number(rm.meter) > 0 || Number(rm.sqFt) > 0;
+    const hasMeter = Number(rm.meter) > 0 || Number(rm.sqFt) > 0 || Boolean(rm.length || rm.packing);
     const hasCost = Number(rm.total || rm.rate || rm.unitPrice) > 0;
     return hasDesc || hasMeter || hasCost;
   });
 
   const specs = doc.specifications || {};
+  const showPerSqFtRate = specs.showPerSqFtRate !== false && doc.showPerSqFtRate !== false;
   const series = specs.series || doc.profileSeries || doc.series || "INVENTA";
   const glass = specs.glass || doc.glassType || doc.glass || "10 MM CLEAR TUFF GLASS";
   const sash = specs.sash || doc.sash || "79MM SLIDING SASH";
@@ -272,7 +284,7 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
     });
 
     const printDate = dayjs().format("DD-MMM-YYYY, hh:mm A");
-    const footerLabel = isQuote ? "DD UPVC Quotation" : isInvoice ? "DD UPVC Tax Invoice" : "DD UPVC Proforma Invoice";
+    const footerLabel = isDispatch ? "DD UPVC Dispatch" : isQuote ? "DD UPVC Quotation" : isInvoice ? "DD UPVC Tax Invoice" : "DD UPVC Proforma Invoice";
     const originalTitle = document.title;
     document.title = "DD UPVC";
 
@@ -339,6 +351,7 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
           letter-spacing: 0.4px;
         }
         .ddupvc-header {
+          position: relative !important;
           margin-bottom: 8px !important;
         }
         .ddupvc-logo-box {
@@ -356,6 +369,15 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
         .ddupvc-company-info p {
           margin: 1px 0 !important;
           font-size: 10px !important;
+        }
+        .ddupvc-title-center {
+          position: absolute !important;
+          left: 50% !important;
+          top: -20px !important;
+          transform: translateX(-50%) !important;
+          padding-top: 0 !important;
+          text-align: center !important;
+          white-space: nowrap !important;
         }
         .ddupvc-title-center h2 {
           font-size: 15px !important;
@@ -550,7 +572,7 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
     }
   };
 
-  const docNumber = doc.quotationNumber || doc.invoiceNumber || (isQuote ? "QT-2026-0001" : isInvoice ? "INV-2026-0001" : "PI-2026-0001");
+  const docNumber = doc.quotationNumber || doc.invoiceNumber || (isDispatch ? "DP-2026-0001" : isQuote ? "QT-2026-0001" : isInvoice ? "INV-2026-0001" : "PI-2026-0001");
   const docDate = doc.quotationDate || doc.invoiceDate;
 
   return (
@@ -613,7 +635,7 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
                 <span className="meta-val">{docDate ? dayjs(docDate).format("M/D/YYYY") : dayjs().format("M/D/YYYY")}</span>
               </div>
               <div className="ddupvc-meta-row">
-                <span className="meta-lbl">{isQuote ? "Quote No:-" : "Invoice No:-"}</span>
+                <span className="meta-lbl">{isQuote ? "Quote No:-" : isDispatch ? "Dispatch No:-" : "Invoice No:-"}</span>
                 <span className="meta-val">{docNumber}</span>
               </div>
             </div>
@@ -671,9 +693,9 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
                   <th>Window Design</th>
                   <th style={{ width: 85, textAlign: "center" }}>Width</th>
                   <th style={{ width: 85, textAlign: "center" }}>Height</th>
-                  <th style={{ width: 95, textAlign: "center" }}>SQ. Ft</th>
+                  {!isDispatch && <th style={{ width: 95, textAlign: "center" }}>SQ. Ft</th>}
                   <th style={{ width: 55, textAlign: "center" }}>QTY</th>
-                  <th style={{ width: 110, textAlign: "right" }}>Amount</th>
+                  {!isDispatch && <th style={{ width: 110, textAlign: "right" }}>Amount</th>}
                 </tr>
               </thead>
               <tbody>
@@ -687,18 +709,21 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
                   return (
                     <tr key={idx}>
                       <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{idx + 1}</td>
-                      <td style={{ fontWeight: 600, borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{it.description || it.windowType || "3 TRACK WINDOW"}</td>
+                      <td style={{ fontWeight: 600, borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{it.windowType || it.description || "3 TRACK WINDOW"}</td>
                       <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{w || "-"}</td>
                       <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{h || "-"}</td>
-                      <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{sq.toFixed(2)}</td>
+                      {!isDispatch && <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{sq.toFixed(2)}</td>}
                       <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{it.quantity || 1}</td>
-                      <td style={{ textAlign: "right", fontWeight: 600, borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>
-                        ₹ {amt.toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-                      </td>
+                      {!isDispatch && (
+                        <td style={{ textAlign: "right", fontWeight: 600, borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>
+                          ₹ {amt.toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
               </tbody>
+              {!isDispatch && (
               <tfoot>
                 <tr>
                   <td colSpan="4" className="no-border" style={{ borderTop: "1.5px solid #111827", borderLeft: "none", borderRight: "none", borderBottom: "none" }}></td>
@@ -707,13 +732,15 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
                     {totalSqFt.toFixed(2)}
                   </td>
                 </tr>
-                <tr>
-                  <td colSpan="4" className="no-border" style={{ border: "none" }}></td>
-                  <td colSpan="2" className="summary-title-cell" style={{ border: "1px solid #111827" }}>Per Sq. Ft Rate</td>
-                  <td className="summary-val-cell" style={{ textAlign: "right", border: "1px solid #111827" }}>
-                    ₹ {perSqFtRate.toFixed(2)}
-                  </td>
-                </tr>
+                {showPerSqFtRate && (
+                  <tr>
+                    <td colSpan="4" className="no-border" style={{ border: "none" }}></td>
+                    <td colSpan="2" className="summary-title-cell" style={{ border: "1px solid #111827" }}>Per Sq. Ft Rate</td>
+                    <td className="summary-val-cell" style={{ textAlign: "right", border: "1px solid #111827" }}>
+                      ₹ {perSqFtRate.toFixed(2)}
+                    </td>
+                  </tr>
+                )}
                 {validRawMaterials.length > 0 && (
                   <tr>
                     <td colSpan="4" className="no-border" style={{ border: "none" }}></td>
@@ -724,6 +751,7 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
                   </tr>
                 )}
               </tfoot>
+              )}
             </table>
           )}
 
@@ -743,10 +771,11 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
                     <th style={{ width: 45, textAlign: "center" }}>S No</th>
                     <th>Raw Material / Profile Description</th>
                     <th style={{ width: 85, textAlign: "center" }}>Meter (m)</th>
-                    <th style={{ width: 85, textAlign: "center" }}>SQ. Ft</th>
+                    {!isDispatch && <th style={{ width: 85, textAlign: "center" }}>Length</th>}
+                    {!isDispatch && <th style={{ width: 85, textAlign: "center" }}>Packing</th>}
                     <th style={{ width: 55, textAlign: "center" }}>QTY</th>
-                    <th style={{ width: 95, textAlign: "right" }}>Rate (₹)</th>
-                    <th style={{ width: 110, textAlign: "right" }}>Amount</th>
+                    {!isDispatch && <th style={{ width: 95, textAlign: "right" }}>Rate (₹)</th>}
+                    {!isDispatch && <th style={{ width: 110, textAlign: "right" }}>Amount</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -763,37 +792,43 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
                         <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{idx + 1}</td>
                         <td style={{ fontWeight: 600, borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{rm.description || "Raw Material Profile"}</td>
                         <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{meter > 0 ? `${meter.toFixed(2)} m` : "-"}</td>
-                        <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{sqFt > 0 ? sqFt.toFixed(2) : "-"}</td>
+                        {!isDispatch && <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{rm.length || "-"}</td>}
+                        {!isDispatch && <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{rm.packing || "-"}</td>}
                         <td style={{ textAlign: "center", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>{qty}</td>
-                        <td style={{ textAlign: "right", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>₹ {rate.toFixed(2)}</td>
-                        <td style={{ textAlign: "right", fontWeight: 600, borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>
-                          ₹ {amt.toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
-                        </td>
+                        {!isDispatch && <td style={{ textAlign: "right", borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>₹ {rate.toFixed(2)}</td>}
+                        {!isDispatch && (
+                          <td style={{ textAlign: "right", fontWeight: 600, borderBottom: isLast ? "1.5px solid #111827" : "1px solid #111827" }}>
+                            ₹ {amt.toLocaleString("en-IN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td colSpan="4" className="no-border" style={{ borderTop: "1.5px solid #111827", borderLeft: "none", borderRight: "none", borderBottom: "none" }}></td>
-                    <td colSpan="2" className="summary-title-cell" style={{ border: "1px solid #111827" }}>Total Raw Qty</td>
+                    <td colSpan={isDispatch ? 2 : 5} className="no-border" style={{ borderTop: "1.5px solid #111827", borderLeft: "none", borderRight: "none", borderBottom: "none" }}></td>
+                    <td colSpan={isDispatch ? 1 : 2} className="summary-title-cell" style={{ border: "1px solid #111827" }}>Total Raw Qty</td>
                     <td className="summary-val-cell" style={{ textAlign: "right", border: "1px solid #111827" }}>
                       {validRawMaterials.reduce((acc, rm) => acc + (Number(rm.quantity) || 1), 0)}
                     </td>
                   </tr>
-                  <tr>
-                    <td colSpan="4" className="no-border" style={{ border: "none" }}></td>
-                    <td colSpan="2" className="summary-title-cell" style={{ border: "1px solid #111827", borderBottom: "2px solid #111827" }}>Raw Materials Subtotal</td>
-                    <td className="summary-val-cell" style={{ textAlign: "right", border: "1px solid #111827", borderBottom: "2px solid #111827" }}>
-                      ₹ {rawSubtotal.toLocaleString("en-IN")}
-                    </td>
-                  </tr>
+                  {!isDispatch && (
+                    <tr>
+                      <td colSpan="5" className="no-border" style={{ border: "none" }}></td>
+                      <td colSpan="2" className="summary-title-cell" style={{ border: "1px solid #111827", borderBottom: "2px solid #111827" }}>Raw Materials Subtotal</td>
+                      <td className="summary-val-cell" style={{ textAlign: "right", border: "1px solid #111827", borderBottom: "2px solid #111827" }}>
+                        ₹ {rawSubtotal.toLocaleString("en-IN")}
+                      </td>
+                    </tr>
+                  )}
                 </tfoot>
               </table>
             </div>
           )}
 
           {/* Accurate Price Calculation & Summary Breakdown Table */}
+          {!isDispatch && (
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
             <table style={{ width: "320px", borderCollapse: "collapse", fontSize: 13 }}>
               <tbody>
@@ -852,6 +887,7 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
               </tbody>
             </table>
           </div>
+          )}
 
           {/* Blue Italic Thank You */}
           <div className="ddupvc-thanks-note">
@@ -870,7 +906,7 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
 
           {/* Footer Line for Printed / Downloaded PDF */}
           <div className="ddupvc-print-footer">
-            <span className="footer-left">{isQuote ? "DD UPVC Quotation" : isInvoice ? "DD UPVC Tax Invoice" : "DD UPVC Proforma Invoice"}</span>
+            <span className="footer-left">{isDispatch ? "DD UPVC Dispatch" : isQuote ? "DD UPVC Quotation" : isInvoice ? "DD UPVC Tax Invoice" : "DD UPVC Proforma Invoice"}</span>
             <span className="footer-right">Doc No: {docNumber}</span>
           </div>
         </div>
@@ -947,6 +983,7 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
 
         /* Header */
         .ddupvc-header {
+          position: relative;
           display: flex;
           justify-content: space-between;
           align-items: flex-start;
@@ -1006,8 +1043,13 @@ export default function ProformaInvoiceTemplate({ proforma, quotation, invoice, 
         }
 
         .ddupvc-title-center {
+          position: absolute;
+          left: 50%;
+          top: -26px;
+          transform: translateX(-50%);
           text-align: center;
-          padding-top: 8px;
+          padding-top: 0;
+          white-space: nowrap;
         }
 
         .ddupvc-title-center h2 {

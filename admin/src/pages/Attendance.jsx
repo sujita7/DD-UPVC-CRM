@@ -1,6 +1,8 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { App } from "antd";
 import dayjs from "dayjs";
+import html2canvas from "html2canvas";
+import { jsPDF } from "jspdf";
 import { attendanceAPI, employeeAPI, holidayAPI } from "../services/api";
 import { downloadExcelCsv } from "../utils/exportCsv";
 
@@ -103,6 +105,8 @@ export default function Attendance() {
   const [calYear, setCalYear] = useState(dayjs().year());
   const [calRecords, setCalRecords] = useState([]);
   const [calLoading, setCalLoading] = useState(false);
+  const [printingPdf, setPrintingPdf] = useState(false);
+  const sheetPrintRef = useRef(null);
 
   // Holiday Modal
   const [holidayModalOpen, setHolidayModalOpen] = useState(false);
@@ -892,6 +896,63 @@ export default function Attendance() {
     setViewingEmployee(empObj);
   };
 
+  const handlePrintAttendanceSheet = async (empName, monthLabel, yearVal) => {
+    const node = sheetPrintRef.current;
+    if (!node || printingPdf || calLoading) return;
+    setPrintingPdf(true);
+    try {
+      const canvas = await html2canvas(node, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: "#ffffff",
+        logging: false,
+        onclone: (clonedDoc) => {
+          const clonedSheet = clonedDoc.querySelector("[data-attendance-pdf-sheet]");
+          if (clonedSheet) {
+            clonedSheet.style.width = "1120px";
+            clonedSheet.style.padding = "16px";
+            clonedSheet.style.background = "#ffffff";
+          }
+          const pdfHeader = clonedDoc.querySelector("[data-attendance-pdf-header]");
+          if (pdfHeader) {
+            pdfHeader.style.display = "flex";
+          }
+        },
+      });
+
+      const imgData = canvas.toDataURL("image/png");
+      const pdf = new jsPDF({
+        orientation: "landscape",
+        unit: "mm",
+        format: "a4",
+      });
+
+      const pageW = pdf.internal.pageSize.getWidth();
+      const pageH = pdf.internal.pageSize.getHeight();
+      const margin = 8;
+      const maxW = pageW - margin * 2;
+      const maxH = pageH - margin * 2;
+
+      const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
+      const renderW = canvas.width * ratio;
+      const renderH = canvas.height * ratio;
+      const offsetX = (pageW - renderW) / 2;
+      const offsetY = margin;
+
+      pdf.addImage(imgData, "PNG", offsetX, offsetY, renderW, renderH, undefined, "FAST");
+      const safeEmp = String(empName || "Employee")
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]+/g, "_");
+      pdf.save(`Attendance_Sheet_${safeEmp}_${monthLabel}_${yearVal}.pdf`);
+      message.success(`Downloaded ${monthLabel} ${yearVal} attendance sheet PDF.`);
+    } catch (err) {
+      console.error("Failed to generate attendance sheet PDF:", err);
+      message.error("Failed to generate attendance sheet PDF.");
+    } finally {
+      setPrintingPdf(false);
+    }
+  };
+
   return (
     <>
       {viewingEmployee ? (() => {
@@ -1093,8 +1154,60 @@ export default function Attendance() {
                     </option>
                   ))}
                 </select>
+                <button
+                  className="btn primary"
+                  type="button"
+                  disabled={calLoading || printingPdf}
+                  onClick={() =>
+                    handlePrintAttendanceSheet(
+                      empName,
+                      MONTH_NAMES[calMonth - 1],
+                      calYear
+                    )
+                  }
+                  style={{ fontWeight: 700 }}
+                >
+                  {printingPdf ? "Generating PDF..." : "Print Attendance Sheet"}
+                </button>
               </div>
             </div>
+
+            <div ref={sheetPrintRef} data-attendance-pdf-sheet="true">
+              {/* PDF-only Employee & Period Header */}
+              <div
+                data-attendance-pdf-header="true"
+                style={{
+                  display: "none",
+                  justifyContent: "space-between",
+                  alignItems: "flex-end",
+                  paddingBottom: 12,
+                  marginBottom: 14,
+                  borderBottom: "2px solid #0f172a",
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: "#64748b", letterSpacing: 0.6 }}>
+                    DD UPVC · ATTENDANCE &amp; LEAVE
+                  </div>
+                  <div style={{ fontSize: 20, fontWeight: 800, color: "#0f172a", marginTop: 2 }}>
+                    {empName}
+                  </div>
+                  <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>
+                    {viewingEmployee.employeeId || "EMP"}
+                    {viewingEmployee.department ? ` · ${viewingEmployee.department}` : ""}
+                    {" · "}
+                    <b>Joining Date: {joinFormatted}</b>
+                  </div>
+                </div>
+                <div style={{ textAlign: "right" }}>
+                  <div style={{ fontSize: 15, fontWeight: 800, color: "#0f172a" }}>
+                    {MONTH_NAMES[calMonth - 1]} {calYear}
+                  </div>
+                  <div style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
+                    Generated on {dayjs().format("DD MMM YYYY, hh:mm A")}
+                  </div>
+                </div>
+              </div>
 
             {/* Monthly Summary Strip */}
             <div className="grid stats" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))" }}>
@@ -1281,6 +1394,7 @@ export default function Attendance() {
                   );
                 })}
               </div>
+            </div>
             </div>
           </>
         );

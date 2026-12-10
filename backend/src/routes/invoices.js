@@ -95,7 +95,12 @@ router.post("/api/invoices", requireAuth, async (req, res, next) => {
     const customer = await Customer.findById(customerId).lean();
     if (!customer) return res.status(404).json({ error: "NOT_FOUND", message: "Customer not found." });
 
-    const prefix = rest.invoiceType === "proforma" ? "PI" : "INV";
+    const prefix =
+      rest.invoiceType === "proforma"
+        ? "PI"
+        : rest.invoiceType === "dispatch"
+          ? "DP"
+          : "INV";
     const invoiceNumber =
       rest.invoiceNumber ||
       (await generateNextCode(Invoice, "invoiceNumber", `${prefix}-${new Date().getFullYear()}-`, 4));
@@ -316,13 +321,18 @@ router.delete("/api/invoices/:id", requireAuth, async (req, res, next) => {
     const invoice = await Invoice.findById(req.params.id);
     if (!invoice) return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
 
-    const isProforma = (invoice.invoiceType || "").toLowerCase() === "proforma";
-    if (!isProforma && invoice.status !== "draft") {
+    const invType = (invoice.invoiceType || "").toLowerCase();
+    const isProforma = invType === "proforma";
+    const isDispatch = invType === "dispatch";
+    if (!isProforma && !isDispatch && invoice.status !== "draft") {
       return res.status(403).json({ error: "FORBIDDEN", message: "Only draft invoices can be deleted." });
     }
 
     await invoice.deleteOne();
-    return res.json({ ok: true, message: isProforma ? "Proforma invoice deleted." : "Invoice deleted." });
+    return res.json({
+      ok: true,
+      message: isProforma ? "Proforma invoice deleted." : isDispatch ? "Dispatch deleted." : "Invoice deleted.",
+    });
   } catch (error) {
     return next(error);
   }

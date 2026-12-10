@@ -403,6 +403,7 @@ export default function Quotations() {
       sash: quote.specifications?.sash || quote.sash || "",
       mesh: quote.specifications?.mesh || quote.mesh || "",
       hardware: quote.hardware || "",
+      showPerSqFtRate: quote.specifications?.showPerSqFtRate !== false,
       installationIncluded: quote.installationIncluded !== undefined ? quote.installationIncluded : true,
       discountPercentage: quote.discountPercentage !== undefined && quote.discountPercentage !== null ? quote.discountPercentage : quote.discountValue !== undefined ? quote.discountValue : "",
       taxPercentage: quote.taxPercentage !== undefined && quote.taxPercentage !== null ? quote.taxPercentage : (quote.taxRate !== undefined && quote.taxRate !== null ? quote.taxRate : 18),
@@ -415,7 +416,8 @@ export default function Quotations() {
         productCode: rm.productCode || "",
         description: rm.description || "",
         meter: rm.meter !== undefined ? rm.meter : "",
-        sqFt: rm.sqFt !== undefined ? rm.sqFt : "",
+        length: rm.length !== undefined ? rm.length : "",
+        packing: rm.packing !== undefined ? rm.packing : "",
         quantity: rm.quantity !== undefined ? rm.quantity : 1,
         rate: rm.rate !== undefined ? rm.rate : rm.unitPrice !== undefined ? rm.unitPrice : "",
         total: Number(rm.total) || 0,
@@ -548,7 +550,8 @@ export default function Quotations() {
       item.productCode = "";
       item.description = "";
       item.meter = "";
-      item.sqFt = "";
+      item.length = "";
+      item.packing = "";
       item.rate = "";
       item.total = 0;
       updated[idx] = item;
@@ -569,18 +572,7 @@ export default function Quotations() {
     const meter = Number(item.meter) > 0 ? Number(item.meter) : Number(prod.profileLength) || 5.8;
     item.meter = meter;
     const qty = Number(item.quantity) || 1;
-    const sqFt = Number(item.sqFt) || 0;
-
-    let total = 0;
-    if (sqFt > 0) {
-      total = Math.round(sqFt * rate * qty * 10) / 10;
-    } else if (meter > 0) {
-      total = Math.round(meter * rate * qty * 10) / 10;
-    } else {
-      total = Math.round(rate * qty * 10) / 10;
-    }
-
-    item.total = total;
+    item.total = meter > 0 ? Math.round(meter * rate * qty * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -589,20 +581,10 @@ export default function Quotations() {
     const updated = [...form.rawMaterials];
     const item = { ...updated[idx], [field]: val };
     const meter = Number(field === "meter" ? val : item.meter) || 0;
-    const sqFt = Number(field === "sqFt" ? val : item.sqFt) || 0;
     const qty = Number(field === "quantity" ? val : item.quantity) || 1;
     const rate = Number(field === "rate" ? val : item.rate) || 0;
 
-    let total = 0;
-    if (sqFt > 0) {
-      total = Math.round(sqFt * rate * qty * 10) / 10;
-    } else if (meter > 0) {
-      total = Math.round(meter * rate * qty * 10) / 10;
-    } else {
-      total = Math.round(rate * qty * 10) / 10;
-    }
-
-    item.total = total;
+    item.total = meter > 0 ? Math.round(meter * rate * qty * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -617,7 +599,8 @@ export default function Quotations() {
           productCode: "",
           description: "",
           meter: "",
-          sqFt: "",
+          length: "",
+          packing: "",
           quantity: 1,
           rate: "",
           total: 0,
@@ -710,11 +693,13 @@ export default function Quotations() {
           sash: form.sash || "79MM SLIDING SASH",
           mesh: form.mesh || "SS MESH 304G NATURAL",
           hardware: form.hardware || "Standard Package",
+        showPerSqFtRate: form.showPerSqFtRate !== false,
         },
         items: validWindowLines.map((it) => ({
           productId: it.productId,
           productCode: it.productCode,
-          description: it.width && it.height ? `${it.windowType} (${it.width}x${it.height}mm)` : it.windowType || "Window Unit",
+          windowType: it.windowType || "",
+          description: it.windowType || "Window Unit",
           width: Number(it.width) || 0,
           height: Number(it.height) || 0,
           sqFt: Number(it.sqFt) || 0,
@@ -727,7 +712,8 @@ export default function Quotations() {
           productCode: rm.productCode,
           description: rm.description,
           meter: Number(rm.meter) || 0,
-          sqFt: Number(rm.sqFt) || 0,
+          length: rm.length || "",
+          packing: rm.packing || "",
           quantity: Number(rm.quantity) || 1,
           unitPrice: Number(rm.rate) || 0,
           rate: Number(rm.rate) || 0,
@@ -825,6 +811,7 @@ export default function Quotations() {
         sash: form.sash || "79MM SLIDING SASH",
         mesh: form.mesh || "SS MESH 304G NATURAL",
         hardware: form.hardware || "Standard Package",
+        showPerSqFtRate: form.showPerSqFtRate !== false,
       },
       profileSeries: form.profileSeries,
       glassType: form.glassType,
@@ -1134,12 +1121,14 @@ export default function Quotations() {
                 />
               </div>
               <div className="field">
-                <label>Hardware Package</label>
-                <input
-                  value={form.hardware}
-                  onChange={(e) => setForm({ ...form, hardware: e.target.value })}
-                  placeholder="e.g. Standard Multi-point Touch Locks"
-                />
+                <label>Per Sq. Ft Rate on Template</label>
+                <select
+                  value={form.showPerSqFtRate === false ? "unshow" : "show"}
+                  onChange={(e) => setForm({ ...form, showPerSqFtRate: e.target.value !== "unshow" })}
+                >
+                  <option value="show">Show</option>
+                  <option value="unshow">Unshow</option>
+                </select>
               </div>
               <div className="field" style={{ display: "flex", flexDirection: "column", justifyContent: "center" }}>
                 <label style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8, marginTop: 12 }}>
@@ -1354,7 +1343,8 @@ export default function Quotations() {
                   <th style={{ minWidth: 260 }}>Select Prominance Raw Material</th>
                   <th style={{ minWidth: 180 }}>Profile / Item Description</th>
                   <th style={{ width: 95 }}>Meter (m)</th>
-                  <th style={{ width: 85 }}>Sq. Ft</th>
+                  <th style={{ width: 95 }}>Length</th>
+                  <th style={{ width: 95 }}>Packing</th>
                   <th style={{ width: 85, textAlign: "center" }}>Qty</th>
                   <th style={{ width: 95 }}>Rate (₹)</th>
                   <th style={{ width: 110, textAlign: "right" }}>Amount (₹)</th>
@@ -1414,12 +1404,20 @@ export default function Quotations() {
                       </td>
                       <td>
                         <input
-                          type="number"
-                          step="0.01"
+                          type="text"
                           style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
-                          placeholder="Sq. Ft"
-                          value={rm.sqFt !== undefined ? rm.sqFt : ""}
-                          onChange={(e) => handleRawMaterialChange(idx, "sqFt", e.target.value)}
+                          placeholder="Length"
+                          value={rm.length !== undefined ? rm.length : ""}
+                          onChange={(e) => handleRawMaterialChange(idx, "length", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
+                          placeholder="Packing"
+                          value={rm.packing !== undefined ? rm.packing : ""}
+                          onChange={(e) => handleRawMaterialChange(idx, "packing", e.target.value)}
                         />
                       </td>
                       <td>
@@ -1459,7 +1457,7 @@ export default function Quotations() {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={9} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
+                    <td colSpan={10} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
                       No raw materials added yet. Click <b>"＋ Add Raw Material"</b> above if this quotation includes separate profile raw materials.
                     </td>
                   </tr>
@@ -1471,7 +1469,7 @@ export default function Quotations() {
                     TOTAL RAW MATERIALS:
                   </td>
                   <td style={{ padding: "10px", color: "#103567" }}>{totalRawMeters.toFixed(2)} m</td>
-                  <td style={{ padding: "10px", color: "#103567" }}>{totalRawSqFt.toFixed(2)} Sq. Ft</td>
+                  <td colSpan={2}></td>
                   <td style={{ padding: "10px", color: "#103567" }}>{totalRawQty} Qty</td>
                   <td style={{ padding: "10px", textAlign: "right" }}>SUBTOTAL:</td>
                   <td style={{ textAlign: "right", padding: "10px", color: "#103567", fontSize: 14 }}>

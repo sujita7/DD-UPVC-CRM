@@ -73,6 +73,7 @@ export default function SalesOrders() {
     status: "confirmed",
     fulfillmentMeasurement: "tentative",
     advancePaid: "",
+    paymentsReceived: [],
     discountPercentage: "",
     taxPercentage: 18,
     notes: "",
@@ -142,6 +143,7 @@ export default function SalesOrders() {
       status: "confirmed",
       fulfillmentMeasurement: "tentative",
       advancePaid: "",
+      paymentsReceived: [],
       discountPercentage: "",
       taxPercentage: 18,
       notes: "Fabrication according to verified Prominance uPVC specifications. FOR delivery basis.",
@@ -261,6 +263,11 @@ export default function SalesOrders() {
       status: order.status || "confirmed",
       fulfillmentMeasurement: order.fulfillmentMeasurement || "tentative",
       advancePaid: order.advancePaid !== undefined && order.advancePaid !== null && Number(order.advancePaid) > 0 ? Number(order.advancePaid) : "",
+      paymentsReceived: parseArrayField(order.paymentsReceived).map((p) => ({
+        amount: p.amount !== undefined && p.amount !== null ? p.amount : "",
+        note: p.note || "",
+        date: p.date ? dayjs(p.date).format("YYYY-MM-DD") : dayjs().format("YYYY-MM-DD"),
+      })),
       discountPercentage: resolvedDiscount,
       taxPercentage: resolvedTax,
       notes: order.notes || "",
@@ -413,7 +420,8 @@ export default function SalesOrders() {
       item.productCode = "";
       item.description = "";
       item.meter = "";
-      item.sqFt = "";
+      item.length = "";
+      item.packing = "";
       item.rate = "";
       item.total = 0;
       updated[idx] = item;
@@ -433,18 +441,7 @@ export default function SalesOrders() {
     const meter = Number(item.meter) > 0 ? Number(item.meter) : Number(prod.profileLength) || 5.8;
     item.meter = meter;
     const qty = Number(item.quantity) || 1;
-    const sqFt = Number(item.sqFt) || 0;
-
-    let total = 0;
-    if (sqFt > 0) {
-      total = Math.round(sqFt * rate * qty * 10) / 10;
-    } else if (meter > 0) {
-      total = Math.round(meter * rate * qty * 10) / 10;
-    } else {
-      total = Math.round(rate * qty * 10) / 10;
-    }
-
-    item.total = total;
+    item.total = meter > 0 ? Math.round(meter * rate * qty * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -453,20 +450,10 @@ export default function SalesOrders() {
     const updated = [...(form.rawMaterials || [])];
     const item = { ...updated[idx], [field]: val };
     const meter = Number(field === "meter" ? val : item.meter) || 0;
-    const sqFt = Number(field === "sqFt" ? val : item.sqFt) || 0;
     const qty = Number(field === "quantity" ? val : item.quantity) || 1;
     const rate = Number(field === "rate" ? val : item.rate) || 0;
 
-    let total = 0;
-    if (sqFt > 0) {
-      total = Math.round(sqFt * rate * qty * 10) / 10;
-    } else if (meter > 0) {
-      total = Math.round(meter * rate * qty * 10) / 10;
-    } else {
-      total = Math.round(rate * qty * 10) / 10;
-    }
-
-    item.total = total;
+    item.total = meter > 0 ? Math.round(meter * rate * qty * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -481,7 +468,8 @@ export default function SalesOrders() {
           productCode: "",
           description: "",
           meter: "",
-          sqFt: "",
+          length: "",
+          packing: "",
           quantity: 1,
           rate: "",
           total: 0,
@@ -529,7 +517,37 @@ export default function SalesOrders() {
   const tax = Math.round((subtotal * gstPercent) / 100);
   const totalAmount = subtotal + tax;
   const advancePaid = Number(form.advancePaid) || 0;
-  const balanceDue = Math.max(0, totalAmount - advancePaid);
+  const validPaymentsReceived = (form.paymentsReceived || []).filter(
+    (p) => Number(p.amount) > 0 || (p.note && p.note.trim())
+  );
+  const extraPaymentsTotal = validPaymentsReceived.reduce(
+    (acc, p) => acc + (Number(p.amount) || 0),
+    0
+  );
+  const totalPaid = advancePaid + extraPaymentsTotal;
+  const balanceDue = Math.max(0, totalAmount - totalPaid);
+
+  const handleAddPaymentReceived = () => {
+    setForm({
+      ...form,
+      paymentsReceived: [
+        ...(form.paymentsReceived || []),
+        { amount: "", note: "", date: dayjs().format("YYYY-MM-DD") },
+      ],
+    });
+  };
+
+  const handlePaymentReceivedChange = (idx, field, val) => {
+    const updated = [...(form.paymentsReceived || [])];
+    updated[idx] = { ...updated[idx], [field]: val };
+    setForm({ ...form, paymentsReceived: updated });
+  };
+
+  const handleRemovePaymentReceived = (idx) => {
+    const updated = [...(form.paymentsReceived || [])];
+    updated.splice(idx, 1);
+    setForm({ ...form, paymentsReceived: updated });
+  };
 
   const totalSqFt = validWindowLines.reduce(
     (acc, it) => acc + (Number(it.sqFt) || 0) * (Number(it.quantity) || 1),
@@ -579,6 +597,11 @@ export default function SalesOrders() {
         status: form.status,
         fulfillmentMeasurement: form.fulfillmentMeasurement || "tentative",
         advancePaid,
+        paymentsReceived: validPaymentsReceived.map((p) => ({
+          amount: Number(p.amount) || 0,
+          note: (p.note || "").trim(),
+          date: p.date || dayjs().format("YYYY-MM-DD"),
+        })),
         balanceDue,
         notes: form.notes,
         items: validWindowLines.map((it) => ({
@@ -599,7 +622,8 @@ export default function SalesOrders() {
           productCode: rm.productCode,
           description: rm.description,
           meter: Number(rm.meter) || 0,
-          sqFt: Number(rm.sqFt) || 0,
+          length: rm.length || "",
+          packing: rm.packing || "",
           quantity: Number(rm.quantity) || 1,
           unitPrice: Number(rm.rate) || 0,
           rate: Number(rm.rate) || 0,
@@ -782,6 +806,90 @@ export default function SalesOrders() {
                   placeholder="₹ 0"
                 />
               </div>
+              <div className="field">
+                <label>Per Sq. Ft Rate on Template</label>
+                <select
+                  value={form.showPerSqFtRate === false ? "unshow" : "show"}
+                  onChange={(e) => setForm({ ...form, showPerSqFtRate: e.target.value !== "unshow" })}
+                >
+                  <option value="show">Show</option>
+                  <option value="unshow">Unshow</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Multiple Payments Received with Notes */}
+            <div style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid var(--line)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                <div>
+                  <h4 style={{ margin: 0, color: "#103567", fontSize: 13 }}>Payments Received (Installments &amp; Notes)</h4>
+                  <small className="muted">Add multiple payments received over time with manual notes. All amounts are deducted from Balance Due.</small>
+                </div>
+                <button
+                  type="button"
+                  className="btn primary"
+                  style={{ fontSize: 12 }}
+                  onClick={handleAddPaymentReceived}
+                >
+                  ＋ Add Payment Received
+                </button>
+              </div>
+
+              {form.paymentsReceived && form.paymentsReceived.length > 0 ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  {form.paymentsReceived.map((p, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "150px 150px 1fr 38px",
+                        gap: 8,
+                        alignItems: "center",
+                        background: "#f8fafc",
+                        padding: 8,
+                        borderRadius: 6,
+                        border: "1px solid #e2e8f0",
+                      }}
+                    >
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="Amount (₹)"
+                        value={p.amount !== undefined && p.amount !== null ? p.amount : ""}
+                        onChange={(e) => handlePaymentReceivedChange(idx, "amount", e.target.value)}
+                        onWheel={(e) => e.target.blur()}
+                        style={{ fontSize: 12, padding: "6px 8px" }}
+                      />
+                      <input
+                        type="date"
+                        value={p.date || dayjs().format("YYYY-MM-DD")}
+                        onChange={(e) => handlePaymentReceivedChange(idx, "date", e.target.value)}
+                        style={{ fontSize: 12, padding: "6px 8px" }}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Payment note (e.g. 2nd installment via UPI, Cheque #1234)"
+                        value={p.note || ""}
+                        onChange={(e) => handlePaymentReceivedChange(idx, "note", e.target.value)}
+                        style={{ fontSize: 12, padding: "6px 8px" }}
+                      />
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ color: "var(--red)", padding: "5px 8px", fontSize: 12 }}
+                        onClick={() => handleRemovePaymentReceived(idx)}
+                        title="Remove payment"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: 12, color: "#64748b", padding: "6px 0" }}>
+                  No additional payments recorded yet. Click <b>"＋ Add Payment Received"</b> when the customer pays another installment.
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -997,7 +1105,8 @@ export default function SalesOrders() {
                   <th style={{ minWidth: 260 }}>Select Prominance Raw Material</th>
                   <th style={{ minWidth: 180 }}>Profile / Item Description</th>
                   <th style={{ width: 95 }}>Meter (m)</th>
-                  <th style={{ width: 85 }}>Sq. Ft</th>
+                  <th style={{ width: 95 }}>Length</th>
+                  <th style={{ width: 95 }}>Packing</th>
                   <th style={{ width: 85, textAlign: "center" }}>Qty</th>
                   <th style={{ width: 95 }}>Rate (₹)</th>
                   <th style={{ width: 110, textAlign: "right" }}>Amount (₹)</th>
@@ -1058,13 +1167,20 @@ export default function SalesOrders() {
                       </td>
                       <td>
                         <input
-                          type="number"
-                          step="0.01"
+                          type="text"
                           style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
-                          placeholder="Sq. Ft"
-                          value={rm.sqFt !== undefined ? rm.sqFt : ""}
-                          onChange={(e) => handleRawMaterialChange(idx, "sqFt", e.target.value)}
-                          onWheel={(e) => e.target.blur()}
+                          placeholder="Length"
+                          value={rm.length !== undefined ? rm.length : ""}
+                          onChange={(e) => handleRawMaterialChange(idx, "length", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
+                          placeholder="Packing"
+                          value={rm.packing !== undefined ? rm.packing : ""}
+                          onChange={(e) => handleRawMaterialChange(idx, "packing", e.target.value)}
                         />
                       </td>
                       <td>
@@ -1106,7 +1222,7 @@ export default function SalesOrders() {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={9} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
+                    <td colSpan={10} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
                       No raw materials added yet. Click <b>"＋ Add Raw Material"</b> above if this quotation includes separate profile raw materials.
                     </td>
                   </tr>
@@ -1118,7 +1234,7 @@ export default function SalesOrders() {
                     TOTAL RAW MATERIALS:
                   </td>
                   <td style={{ padding: "10px", color: "#103567" }}>{totalRawMeters.toFixed(2)} m</td>
-                  <td style={{ padding: "10px", color: "#103567" }}>{totalRawSqFt.toFixed(2)} Sq. Ft</td>
+                  <td colSpan={2}></td>
                   <td style={{ padding: "10px", color: "#103567" }}>{totalRawQty} Qty</td>
                   <td style={{ padding: "10px", textAlign: "right" }}>SUBTOTAL:</td>
                   <td style={{ textAlign: "right", padding: "10px", color: "#103567", fontSize: 14 }}>
@@ -1254,6 +1370,55 @@ export default function SalesOrders() {
                 <span>Advance Paid:</span>
                 <b>₹{advancePaid.toLocaleString("en-IN")}</b>
               </div>
+              {validPaymentsReceived.length > 0 && (
+                <div
+                  style={{
+                    background: "#f0fdf4",
+                    border: "1px solid #bbf7d0",
+                    borderRadius: 6,
+                    padding: "8px 10px",
+                    marginBottom: 10,
+                  }}
+                >
+                  <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", marginBottom: 6 }}>
+                    Payments Received ({validPaymentsReceived.length})
+                  </div>
+                  {validPaymentsReceived.map((p, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "flex-start",
+                        gap: 8,
+                        fontSize: 12,
+                        color: "#15803d",
+                        marginBottom: idx === validPaymentsReceived.length - 1 ? 0 : 4,
+                      }}
+                    >
+                      <span style={{ flex: 1 }}>
+                        {p.note?.trim() ? p.note.trim() : `Payment #${idx + 1}`}
+                        {p.date ? ` (${dayjs(p.date).format("DD MMM YYYY")})` : ""}
+                      </span>
+                      <b style={{ whiteSpace: "nowrap" }}>- ₹{(Number(p.amount) || 0).toLocaleString("en-IN")}</b>
+                    </div>
+                  ))}
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      marginTop: 6,
+                      paddingTop: 6,
+                      borderTop: "1px dashed #86efac",
+                      fontSize: 12.5,
+                      color: "#166534",
+                    }}
+                  >
+                    <span>Total Paid (Advance + Received):</span>
+                    <b>₹{totalPaid.toLocaleString("en-IN")}</b>
+                  </div>
+                </div>
+              )}
               <div
                 style={{
                   display: "flex",
@@ -1475,12 +1640,24 @@ export default function SalesOrders() {
                       <b>₹{Number(r.totalAmount || 0).toLocaleString("en-IN")}</b>
                     </td>
                     <td>
-                      <small style={{ color: "var(--green)", display: "block" }}>
-                        Adv: ₹{Number(r.advancePaid || 0).toLocaleString("en-IN")}
-                      </small>
-                      <small style={{ color: Number(r.balanceDue) > 0 ? "var(--red)" : "#64748b" }}>
-                        Due: ₹{Number(r.balanceDue || Math.max(0, (r.totalAmount || 0) - (r.advancePaid || 0))).toLocaleString("en-IN")}
-                      </small>
+                      {(() => {
+                        const rowExtra = parseArrayField(r.paymentsReceived).reduce(
+                          (s, p) => s + (Number(p.amount) || 0),
+                          0
+                        );
+                        const rowPaid = Number(r.advancePaid || 0) + rowExtra;
+                        const rowDue = Math.max(0, Number(r.totalAmount || 0) - rowPaid);
+                        return (
+                          <>
+                            <small style={{ color: "var(--green)", display: "block" }}>
+                              Paid: ₹{rowPaid.toLocaleString("en-IN")}
+                            </small>
+                            <small style={{ color: rowDue > 0 ? "var(--red)" : "#64748b" }}>
+                              Due: ₹{rowDue.toLocaleString("en-IN")}
+                            </small>
+                          </>
+                        );
+                      })()}
                     </td>
                     <td>{orderStatusPill(r.status)}</td>
                     <td>{fulfillmentMeasurementPill(r.fulfillmentMeasurement)}</td>

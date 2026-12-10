@@ -2,12 +2,15 @@ import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { SalesOrder, Customer, Quotation } from "../models/index.js";
 import { generateNextCode } from "../utils/generateCode.js";
+import { syncMissingApprovedQuotationsToSalesOrders } from "../utils/syncQuotationSalesOrder.js";
 
 const router = Router();
 
 // GET /api/sales-orders - List sales orders
 router.get("/api/sales-orders", requireAuth, async (req, res, next) => {
   try {
+    await syncMissingApprovedQuotationsToSalesOrders(req.admin?._id);
+
     const { page = 1, limit = 100, status, customer, search } = req.query;
     const skip = (page - 1) * limit;
 

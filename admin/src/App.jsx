@@ -16,6 +16,7 @@ import Invoices from "./pages/Invoices";
 import Quotations from "./pages/Quotations";
 import SalesOrders from "./pages/SalesOrders";
 import Proforma from "./pages/Proforma";
+import Dispatch from "./pages/Dispatch";
 import Settings from "./pages/Settings";
 import Tasks from "./pages/Tasks";
 import Expenses from "./pages/Expenses";
@@ -71,6 +72,7 @@ export default function App() {
         <Route path="quotations" element={<Quotations />} />
         <Route path="sales" element={<SalesOrders />} />
         <Route path="proforma" element={<Proforma />} />
+        <Route path="dispatch" element={<Dispatch />} />
         <Route path="settings" element={<Settings />} />
         <Route path="production" element={<Production />} />
         <Route path="expenses" element={<Expenses />} />

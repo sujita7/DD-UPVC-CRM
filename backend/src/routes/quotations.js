@@ -3,6 +3,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { Quotation, Customer, Invoice, CompanySettings } from "../models/index.js";
 import { generateNextCode } from "../utils/generateCode.js";
 import { sendQuotationEmail } from "../services/emailService.js";
+import { ensureSalesOrderForApprovedQuotation } from "../utils/syncQuotationSalesOrder.js";
 
 const router = Router();
 
@@ -103,6 +104,7 @@ router.post("/api/quotations", requireAuth, async (req, res, next) => {
     });
 
     await quotation.save();
+    await ensureSalesOrderForApprovedQuotation(quotation, req.admin?._id);
     return res.status(201).json({ ok: true, quotation });
   } catch (error) {
     return next(error);
@@ -121,6 +123,7 @@ router.put("/api/quotations/:id", requireAuth, async (req, res, next) => {
 
     Object.assign(quotation, req.body);
     await quotation.save();
+    await ensureSalesOrderForApprovedQuotation(quotation, req.admin?._id);
 
     return res.json({ ok: true, quotation });
   } catch (error) {

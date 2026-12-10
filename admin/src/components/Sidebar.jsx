@@ -20,6 +20,7 @@ export default function Sidebar() {
       "CRM & Customers": "/customers",
       "Quotations & Costing": "/quotations",
       "Proforma Invoice": "/proforma",
+      "Dispatch": "/dispatch",
       "Sales & Orders": "/sales",
       "Production": "/production",
       "Purchases & Suppliers": "/purchases",

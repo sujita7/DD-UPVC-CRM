@@ -5,7 +5,7 @@ import logoImg from "../../public/ddupvc-logo.jpeg";
 
 const groups = [
   { title: "OVERVIEW", items: [["Dashboard","▦","/dashboard"]] },
-  { title: "COMMERCIAL", items: [["CRM & Customers","♙","/customers"],["Quotations & Costing","▤","/quotations"],["Sales & Orders","▣","/sales"],["Proforma Invoice","▧","/proforma"]] },
+  { title: "COMMERCIAL", items: [["CRM & Customers","♙","/customers"],["Quotations & Costing","▤","/quotations"],["Sales & Orders","▣","/sales"],["Proforma Invoice","▧","/proforma"],["Dispatch","⛟","/dispatch"]] },
   { title: "OPERATIONS", items: [["Production","⚙","/production"],["Purchases & Suppliers","⇄","/suppliers"]] },
   { title: "FINANCE", items: [["Invoices & Payments","▧","/invoices"],["Expenses & Accounts","₹","/expenses"]] },
   { title: "PEOPLE", items: [["Employees","♧","/employees"],["Attendance & Leave","◷","/attendance"],["Payroll & Salary","₹","/payroll"],["Advance Payment","₹","/advance-payment"]] },

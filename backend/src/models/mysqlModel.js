@@ -12,7 +12,7 @@ const JSON_COLUMNS = new Set([
   "documents", "emergencyContact", "billingAddress", "shippingAddress",
   "contactPerson", "tags", "customerSnapshot", "items", "payments",
   "receipt", "leaveDetails", "payPeriod", "attendance", "earnings", "deductions",
-  "rawMaterials", "specifications"
+  "rawMaterials", "specifications", "paymentsReceived"
 ]);
 
 // In-memory cache of valid column names and date column names for each MySQL table

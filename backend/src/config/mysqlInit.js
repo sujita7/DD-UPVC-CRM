@@ -561,6 +561,7 @@ export async function initMySQLTables(pool) {
     await safeAddColumn("sales_orders", "discountPercentage", "DECIMAL(5,2) DEFAULT 0");
     await safeAddColumn("sales_orders", "discountAmount", "DECIMAL(15,2) DEFAULT 0");
     await safeAddColumn("sales_orders", "taxPercentage", "DECIMAL(5,2) DEFAULT 18");
+    await safeAddColumn("sales_orders", "paymentsReceived", "LONGTEXT");
 
     console.log("✅ All MySQL tables and schema upgrades verified successfully.");
   } finally {

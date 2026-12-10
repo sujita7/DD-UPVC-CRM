@@ -436,6 +436,7 @@ export default function Invoices() {
       sash: inv.specifications?.sash || inv.sash || "",
       mesh: inv.specifications?.mesh || inv.mesh || "",
       hardware: inv.hardware || "",
+      showPerSqFtRate: inv.specifications?.showPerSqFtRate !== false,
       installationIncluded: inv.installationIncluded !== undefined ? inv.installationIncluded : true,
       discountPercentage: inv.discountPercentage !== undefined && inv.discountPercentage !== null ? inv.discountPercentage : inv.discountValue !== undefined ? inv.discountValue : "",
       taxPercentage: inv.taxPercentage !== undefined && inv.taxPercentage !== null ? inv.taxPercentage : (inv.taxRate !== undefined && inv.taxRate !== null ? inv.taxRate : 18),
@@ -448,7 +449,8 @@ export default function Invoices() {
         productCode: rm.productCode || "",
         description: rm.description || "",
         meter: rm.meter !== undefined ? rm.meter : "",
-        sqFt: rm.sqFt !== undefined ? rm.sqFt : "",
+        length: rm.length !== undefined ? rm.length : "",
+        packing: rm.packing !== undefined ? rm.packing : "",
         quantity: rm.quantity !== undefined ? rm.quantity : 1,
         rate: rm.rate !== undefined ? rm.rate : rm.unitPrice !== undefined ? rm.unitPrice : "",
         total: Number(rm.total) || 0,
@@ -593,7 +595,8 @@ export default function Invoices() {
         productCode: "",
         description: "",
         meter: "",
-        sqFt: "",
+        length: "",
+        packing: "",
         quantity: 1,
         rate: "",
         total: 0,
@@ -614,7 +617,8 @@ export default function Invoices() {
         productCode: product.productCode || "",
         description: `${product.name} ${product.productCode ? `(${product.productCode})` : ""}`.trim(),
         meter: updated[index].meter || 1,
-        sqFt: updated[index].sqFt || "",
+        length: updated[index].length || "",
+        packing: updated[index].packing || "",
         quantity: qty,
         rate,
         total,
@@ -634,18 +638,13 @@ export default function Invoices() {
     const updated = [...form.rawMaterials];
     updated[index][field] = value;
 
-    if (field === "meter" || field === "rate" || field === "quantity" || field === "sqFt") {
+    if (field === "meter" || field === "rate" || field === "quantity") {
       const m = Number(field === "meter" ? value : updated[index].meter) || 0;
-      const sq = Number(field === "sqFt" ? value : updated[index].sqFt) || 0;
       const rate = Number(field === "rate" ? value : updated[index].rate) || 0;
       const qty = Number(field === "quantity" ? value : updated[index].quantity) || 1;
 
       if (rate <= 0) {
         updated[index].total = 0;
-      } else if (field === "meter" && m > 0) {
-        updated[index].total = Math.round(m * rate * qty);
-      } else if (sq > 0) {
-        updated[index].total = Math.round(sq * rate * qty);
       } else if (m > 0) {
         updated[index].total = Math.round(m * rate * qty);
       } else {
@@ -737,6 +736,7 @@ export default function Invoices() {
         sash: form.sash || "79MM SLIDING SASH",
         mesh: form.mesh || "SS MESH 304G NATURAL",
         hardware: form.hardware || "Standard Package",
+        showPerSqFtRate: form.showPerSqFtRate !== false,
       },
       profileSeries: form.profileSeries,
       glassType: form.glassType,
@@ -847,6 +847,7 @@ export default function Invoices() {
         sash: form.sash || "79MM SLIDING SASH",
         mesh: form.mesh || "SS MESH 304G NATURAL",
         hardware: form.hardware,
+        showPerSqFtRate: form.showPerSqFtRate !== false,
       },
       items: validWindowLines.map((it) => ({
         description: it.windowType || "Custom Window",
@@ -1412,12 +1413,14 @@ export default function Invoices() {
                   />
                 </div>
                 <div className="field">
-                  <label>Hardware Package</label>
-                  <input
-                    value={form.hardware}
-                    onChange={(e) => setForm({ ...form, hardware: e.target.value })}
-                    placeholder="e.g. Standard Multi-point Touch Locks"
-                  />
+                  <label>Per Sq. Ft Rate on Template</label>
+                  <select
+                    value={form.showPerSqFtRate === false ? "unshow" : "show"}
+                    onChange={(e) => setForm({ ...form, showPerSqFtRate: e.target.value !== "unshow" })}
+                  >
+                    <option value="show">Show</option>
+                    <option value="unshow">Unshow</option>
+                  </select>
                 </div>
                 <div className="field" style={{ display: "flex", flexDirection: "column", justifyContent: "center" }}>
                   <label style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8, marginTop: 12 }}>
@@ -1633,7 +1636,8 @@ export default function Invoices() {
                     <th style={{ minWidth: 260 }}>Select Prominance Raw Material</th>
                     <th style={{ minWidth: 180 }}>Profile / Item Description</th>
                     <th style={{ width: 95 }}>Meter (m)</th>
-                    <th style={{ width: 85 }}>Sq. Ft</th>
+                    <th style={{ width: 95 }}>Length</th>
+                    <th style={{ width: 95 }}>Packing</th>
                     <th style={{ width: 85, textAlign: "center" }}>Qty</th>
                     <th style={{ width: 95 }}>Rate (₹)</th>
                     <th style={{ width: 110, textAlign: "right" }}>Amount (₹)</th>
@@ -1693,12 +1697,20 @@ export default function Invoices() {
                         </td>
                         <td>
                           <input
-                            type="number"
-                            step="0.01"
+                            type="text"
                             style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
-                            placeholder="Sq. Ft"
-                            value={rm.sqFt !== undefined ? rm.sqFt : ""}
-                            onChange={(e) => handleRawMaterialChange(idx, "sqFt", e.target.value)}
+                            placeholder="Length"
+                            value={rm.length !== undefined ? rm.length : ""}
+                            onChange={(e) => handleRawMaterialChange(idx, "length", e.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
+                            placeholder="Packing"
+                            value={rm.packing !== undefined ? rm.packing : ""}
+                            onChange={(e) => handleRawMaterialChange(idx, "packing", e.target.value)}
                           />
                         </td>
                         <td style={{ textAlign: "center" }}>
@@ -1737,7 +1749,7 @@ export default function Invoices() {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={9} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
+                      <td colSpan={10} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
                         No raw materials added yet. Click <b>"＋ Add Raw Material"</b> above if this invoice includes separate profile raw materials.
                       </td>
                     </tr>
@@ -1749,7 +1761,7 @@ export default function Invoices() {
                       TOTAL RAW MATERIALS:
                     </td>
                     <td style={{ padding: "10px", color: "#103567" }}>{totalRawMeters.toFixed(2)} m</td>
-                    <td style={{ padding: "10px", color: "#103567" }}>{totalRawSqFt.toFixed(2)} Sq. Ft</td>
+                    <td colSpan={2}></td>
                     <td style={{ padding: "10px", color: "#103567" }}>{totalRawQty} Qty</td>
                     <td style={{ padding: "10px", textAlign: "right" }}>SUBTOTAL:</td>
                     <td style={{ textAlign: "right", padding: "10px", color: "#103567", fontSize: 14 }}>
