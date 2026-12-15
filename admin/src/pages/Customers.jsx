@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import dayjs from "dayjs";
 import { App } from "antd";
-import { customerAPI } from "../services/api";
+import { customerAPI, quotationAPI, invoiceAPI, salesOrderAPI } from "../services/api";
 
 function statusPill(s) {
   const x = (s || "").toLowerCase();
@@ -10,10 +12,21 @@ function statusPill(s) {
 
 export default function Customers() {
   const { message } = App.useApp();
+  const navigate = useNavigate();
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("All statuses");
+
+  // Customer Detail View State
+  const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [customerDetails, setCustomerDetails] = useState({
+    quotations: [],
+    proformas: [],
+    orders: [],
+    invoices: [],
+  });
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -48,6 +61,34 @@ export default function Customers() {
   useEffect(() => {
     fetchCustomers();
   }, []);
+
+  const openCustomerDetail = async (cust) => {
+    const cid = cust._id || cust.id;
+    setSelectedCustomer(cust);
+    setDetailLoading(true);
+    try {
+      const [qRes, invRes, oRes] = await Promise.all([
+        quotationAPI.list({ customer: cid, limit: 200 }),
+        invoiceAPI.list({ customer: cid, limit: 200 }),
+        salesOrderAPI.list({ customer: cid, limit: 200 }),
+      ]);
+      const quotations = qRes.data?.quotations || [];
+      const allCustInvoices = invRes.data?.invoices || [];
+      const proformas = allCustInvoices.filter(
+        (x) => (x.invoiceType || "").toLowerCase() === "proforma"
+      );
+      const orders = oRes.data?.orders || [];
+      const invoices = allCustInvoices.filter(
+        (x) => !["proforma", "dispatch"].includes((x.invoiceType || "").toLowerCase())
+      );
+      setCustomerDetails({ quotations, proformas, orders, invoices });
+    } catch (err) {
+      console.error("Failed to load customer records:", err);
+      message.error("Failed to load customer documents.");
+    } finally {
+      setDetailLoading(false);
+    }
+  };
 
   const handleOpenModal = (customer = null) => {
     setEditingCustomer(customer);
@@ -152,7 +193,215 @@ export default function Customers() {
       (c.phone || "").includes(search);
     if (!matches) return false;
     if (filterStatus === "All statuses") return true;
-    return (c.status || "active").toLowerCase() === filterStatus.toLowerCase();
+    if (selectedCustomer) {
+    const custName = selectedCustomer.companyName || selectedCustomer.name || "Customer";
+    const custCode = selectedCustomer.customerId || "CUST";
+    const activeInvoices = customerDetails.invoices.filter(
+      (inv) =>
+        (inv.status || "").toLowerCase() !== "cancelled" &&
+        (inv.paymentStatus || "").toLowerCase() !== "cancelled"
+    );
+    const custTotalInvoiced = activeInvoices.reduce(
+      (s, inv) => s + (Number(inv.totalAmount || inv.grandTotal) || 0),
+      0
+    );
+    const custTotalCollected = activeInvoices.reduce((s, inv) => {
+      const ps = (inv.paymentStatus || inv.status || "").toLowerCase();
+      const tot = Number(inv.totalAmount || inv.grandTotal) || 0;
+      if (ps === "paid" || ps === "settle" || ps === "settled") return s + tot;
+      let pr = inv.paymentsReceived;
+      if (typeof pr === "string") {
+        try { pr = JSON.parse(pr); } catch { pr = []; }
+      }
+      const prSum = Array.isArray(pr)
+        ? pr.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
+        : 0;
+      return s + Math.min(tot, Math.max(Number(inv.paidAmount) || 0, prSum));
+    }, 0);
+    const custTotalOutstanding = Math.max(0, custTotalInvoiced - custTotalCollected);
+
+    const sections = [
+      {
+        title: "Quotations",
+        items: customerDetails.quotations,
+        emptyText: "No quotations found for this customer.",
+        getNumber: (it) => it.quotationNumber || "QT",
+        getDate: (it) => it.quotationDate || it.createdAt,
+        getAmount: (it) => Number(it.totalAmount || it.grandTotal || 0),
+        getStatus: (it) => it.status || "draft",
+        onClick: (it) => navigate("/quotations", { state: { openId: it._id || it.id } }),
+      },
+      {
+        title: "Proforma Invoices",
+        items: customerDetails.proformas,
+        emptyText: "No proforma invoices found for this customer.",
+        getNumber: (it) => it.invoiceNumber || "PI",
+        getDate: (it) => it.invoiceDate || it.createdAt,
+        getAmount: (it) => Number(it.totalAmount || it.grandTotal || 0),
+        getStatus: (it) => it.status || "draft",
+        onClick: (it) => navigate("/proforma", { state: { openId: it._id || it.id } }),
+      },
+      {
+        title: "Sales Orders",
+        items: customerDetails.orders,
+        emptyText: "No sales orders found for this customer.",
+        getNumber: (it) => it.orderNumber || "SO",
+        getDate: (it) => it.orderDate || it.createdAt,
+        getAmount: (it) => Number(it.totalAmount || 0),
+        getStatus: (it) => it.status || "confirmed",
+        onClick: (it) => navigate("/sales", { state: { openId: it._id || it.id } }),
+      },
+      {
+        title: "Tax Invoices",
+        items: customerDetails.invoices,
+        emptyText: "No tax invoices found for this customer.",
+        getNumber: (it) => it.invoiceNumber || "INV",
+        getDate: (it) => it.invoiceDate || it.createdAt,
+        getAmount: (it) => Number(it.totalAmount || it.grandTotal || 0),
+        getStatus: (it) => it.paymentStatus || it.status || "due",
+        onClick: (it) => navigate("/invoices", { state: { openId: it._id || it.id } }),
+      },
+    ];
+
+    return (
+      <>
+        <div className="crumb">
+          DD UPVC <span style={{ margin: "0 6px" }}>/</span> CRM &amp; CUSTOMERS{" "}
+          <span style={{ margin: "0 6px" }}>/</span> {custCode}
+        </div>
+
+        <div className="pagehead" style={{ alignItems: "center" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <button
+              className="btn"
+              onClick={() => setSelectedCustomer(null)}
+              style={{ fontWeight: 700 }}
+            >
+              ← Back to Customers
+            </button>
+            <div>
+              <h1 style={{ marginBottom: 2 }}>{custName}</h1>
+              <p style={{ margin: 0 }}>
+                <b>{custCode}</b>
+                {selectedCustomer.contactPerson ? ` · Contact: ${selectedCustomer.contactPerson}` : ""}
+                {selectedCustomer.phone ? ` · ${selectedCustomer.phone}` : ""}
+                {selectedCustomer.email ? ` · ${selectedCustomer.email}` : ""}
+              </p>
+            </div>
+          </div>
+          <div>{statusPill(selectedCustomer.status || "active")}</div>
+        </div>
+
+        {/* Customer Financial Summary */}
+        <div className="grid stats" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+          <div className="card stat">
+            <div className="statrow">
+              <span>Total Invoiced</span>
+              <span className="staticon">▧</span>
+            </div>
+            <strong style={{ color: "var(--navy)" }}>
+              ₹{custTotalInvoiced.toLocaleString("en-IN")}
+            </strong>
+            <span className="trend">{activeInvoices.length} tax invoice(s)</span>
+          </div>
+          <div className="card stat">
+            <div className="statrow">
+              <span>Total Collected</span>
+              <span className="staticon">✓</span>
+            </div>
+            <strong style={{ color: "var(--green)" }}>
+              ₹{custTotalCollected.toLocaleString("en-IN")}
+            </strong>
+            <span className="trend">Payments received</span>
+          </div>
+          <div className="card stat">
+            <div className="statrow">
+              <span>Total Outstanding Dues</span>
+              <span className="staticon">₹</span>
+            </div>
+            <strong style={{ color: custTotalOutstanding > 0 ? "var(--red)" : "var(--green)" }}>
+              ₹{custTotalOutstanding.toLocaleString("en-IN")}
+            </strong>
+            <span className="trend">Pending collection</span>
+          </div>
+        </div>
+
+        {detailLoading ? (
+          <div className="card" style={{ padding: 32, textAlign: "center", color: "#64748b" }}>
+            Loading customer quotations, proformas, orders &amp; invoices...
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+            {sections.map((sec) => (
+              <div className="card" key={sec.title}>
+                <div className="cardhead" style={{ borderBottom: "1px solid var(--line)" }}>
+                  <h2 style={{ margin: 0 }}>
+                    {sec.title}{" "}
+                    <span className="muted" style={{ fontWeight: 400 }}>
+                      ({sec.items.length})
+                    </span>
+                  </h2>
+                </div>
+                <div className="cardbody">
+                  {sec.items.length > 0 ? (
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+                        gap: 12,
+                      }}
+                    >
+                      {sec.items.map((it, idx) => (
+                        <div
+                          key={it._id || it.id || idx}
+                          onClick={() => sec.onClick(it)}
+                          style={{
+                            border: "1px solid #cbd5e1",
+                            borderRadius: 8,
+                            padding: "12px 14px",
+                            background: "#f8fafc",
+                            cursor: "pointer",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 6,
+                            transition: "border-color 0.15s, background 0.15s",
+                          }}
+                          title={`Open ${sec.getNumber(it)}`}
+                        >
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                            <b style={{ color: "#103567", fontSize: 13.5 }}>{sec.getNumber(it)}</b>
+                            {statusPill(sec.getStatus(it))}
+                          </div>
+                          <div style={{ fontSize: 12, color: "#334155" }}>
+                            {it.projectName || "—"}
+                            {it.location ? ` · ${it.location}` : ""}
+                          </div>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 2 }}>
+                            <small className="muted">
+                              {sec.getDate(it) ? dayjs(sec.getDate(it)).format("DD MMM YYYY") : "—"}
+                            </small>
+                            <b style={{ color: "#0f172a", fontSize: 13.5 }}>
+                              ₹{sec.getAmount(it).toLocaleString("en-IN")}
+                            </b>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 13, color: "#64748b", padding: "6px 0" }}>
+                      {sec.emptyText}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return (c.status || "active").toLowerCase() === filterStatus.toLowerCase();
   });
 
   const totalInvoiced = customers.reduce((acc, c) => acc + (c.financialSummary?.totalInvoiced || 0), 0);
@@ -223,6 +472,214 @@ export default function Customers() {
     URL.revokeObjectURL(url);
     message.success(`Exported ${rowsToExport.length} customer(s) to Excel CSV.`);
   };
+
+  if (selectedCustomer) {
+    const custName = selectedCustomer.companyName || selectedCustomer.name || "Customer";
+    const custCode = selectedCustomer.customerId || "CUST";
+    const activeInvoices = customerDetails.invoices.filter(
+      (inv) =>
+        (inv.status || "").toLowerCase() !== "cancelled" &&
+        (inv.paymentStatus || "").toLowerCase() !== "cancelled"
+    );
+    const custTotalInvoiced = activeInvoices.reduce(
+      (s, inv) => s + (Number(inv.totalAmount || inv.grandTotal) || 0),
+      0
+    );
+    const custTotalCollected = activeInvoices.reduce((s, inv) => {
+      const ps = (inv.paymentStatus || inv.status || "").toLowerCase();
+      const tot = Number(inv.totalAmount || inv.grandTotal) || 0;
+      if (ps === "paid" || ps === "settle" || ps === "settled") return s + tot;
+      let pr = inv.paymentsReceived;
+      if (typeof pr === "string") {
+        try { pr = JSON.parse(pr); } catch { pr = []; }
+      }
+      const prSum = Array.isArray(pr)
+        ? pr.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
+        : 0;
+      return s + Math.min(tot, Math.max(Number(inv.paidAmount) || 0, prSum));
+    }, 0);
+    const custTotalOutstanding = Math.max(0, custTotalInvoiced - custTotalCollected);
+
+    const sections = [
+      {
+        title: "Quotations",
+        items: customerDetails.quotations,
+        emptyText: "No quotations found for this customer.",
+        getNumber: (it) => it.quotationNumber || "QT",
+        getDate: (it) => it.quotationDate || it.createdAt,
+        getAmount: (it) => Number(it.totalAmount || it.grandTotal || 0),
+        getStatus: (it) => it.status || "draft",
+        onClick: (it) => navigate("/quotations", { state: { openId: it._id || it.id } }),
+      },
+      {
+        title: "Proforma Invoices",
+        items: customerDetails.proformas,
+        emptyText: "No proforma invoices found for this customer.",
+        getNumber: (it) => it.invoiceNumber || "PI",
+        getDate: (it) => it.invoiceDate || it.createdAt,
+        getAmount: (it) => Number(it.totalAmount || it.grandTotal || 0),
+        getStatus: (it) => it.status || "draft",
+        onClick: (it) => navigate("/proforma", { state: { openId: it._id || it.id } }),
+      },
+      {
+        title: "Sales Orders",
+        items: customerDetails.orders,
+        emptyText: "No sales orders found for this customer.",
+        getNumber: (it) => it.orderNumber || "SO",
+        getDate: (it) => it.orderDate || it.createdAt,
+        getAmount: (it) => Number(it.totalAmount || 0),
+        getStatus: (it) => it.status || "confirmed",
+        onClick: (it) => navigate("/sales", { state: { openId: it._id || it.id } }),
+      },
+      {
+        title: "Tax Invoices",
+        items: customerDetails.invoices,
+        emptyText: "No tax invoices found for this customer.",
+        getNumber: (it) => it.invoiceNumber || "INV",
+        getDate: (it) => it.invoiceDate || it.createdAt,
+        getAmount: (it) => Number(it.totalAmount || it.grandTotal || 0),
+        getStatus: (it) => it.paymentStatus || it.status || "due",
+        onClick: (it) => navigate("/invoices", { state: { openId: it._id || it.id } }),
+      },
+    ];
+
+    return (
+      <>
+        <div className="crumb">
+          DD UPVC <span style={{ margin: "0 6px" }}>/</span> CRM &amp; CUSTOMERS{" "}
+          <span style={{ margin: "0 6px" }}>/</span> {custCode}
+        </div>
+
+        <div className="pagehead" style={{ alignItems: "center" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <button
+              className="btn"
+              onClick={() => setSelectedCustomer(null)}
+              style={{ fontWeight: 700 }}
+            >
+              ← Back to Customers
+            </button>
+            <div>
+              <h1 style={{ marginBottom: 2 }}>{custName}</h1>
+              <p style={{ margin: 0 }}>
+                <b>{custCode}</b>
+                {selectedCustomer.contactPerson ? ` · Contact: ${selectedCustomer.contactPerson}` : ""}
+                {selectedCustomer.phone ? ` · ${selectedCustomer.phone}` : ""}
+                {selectedCustomer.email ? ` · ${selectedCustomer.email}` : ""}
+              </p>
+            </div>
+          </div>
+          <div>{statusPill(selectedCustomer.status || "active")}</div>
+        </div>
+
+        {/* Customer Financial Summary */}
+        <div className="grid stats" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
+          <div className="card stat">
+            <div className="statrow">
+              <span>Total Invoiced</span>
+              <span className="staticon">▧</span>
+            </div>
+            <strong style={{ color: "var(--navy)" }}>
+              ₹{custTotalInvoiced.toLocaleString("en-IN")}
+            </strong>
+            <span className="trend">{activeInvoices.length} tax invoice(s)</span>
+          </div>
+          <div className="card stat">
+            <div className="statrow">
+              <span>Total Collected</span>
+              <span className="staticon">✓</span>
+            </div>
+            <strong style={{ color: "var(--green)" }}>
+              ₹{custTotalCollected.toLocaleString("en-IN")}
+            </strong>
+            <span className="trend">Payments received</span>
+          </div>
+          <div className="card stat">
+            <div className="statrow">
+              <span>Total Outstanding Dues</span>
+              <span className="staticon">₹</span>
+            </div>
+            <strong style={{ color: custTotalOutstanding > 0 ? "var(--red)" : "var(--green)" }}>
+              ₹{custTotalOutstanding.toLocaleString("en-IN")}
+            </strong>
+            <span className="trend">Pending collection</span>
+          </div>
+        </div>
+
+        {detailLoading ? (
+          <div className="card" style={{ padding: 32, textAlign: "center", color: "#64748b" }}>
+            Loading customer quotations, proformas, orders &amp; invoices...
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+            {sections.map((sec) => (
+              <div className="card" key={sec.title}>
+                <div className="cardhead" style={{ borderBottom: "1px solid var(--line)" }}>
+                  <h2 style={{ margin: 0 }}>
+                    {sec.title}{" "}
+                    <span className="muted" style={{ fontWeight: 400 }}>
+                      ({sec.items.length})
+                    </span>
+                  </h2>
+                </div>
+                <div className="cardbody">
+                  {sec.items.length > 0 ? (
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+                        gap: 12,
+                      }}
+                    >
+                      {sec.items.map((it, idx) => (
+                        <div
+                          key={it._id || it.id || idx}
+                          onClick={() => sec.onClick(it)}
+                          style={{
+                            border: "1px solid #cbd5e1",
+                            borderRadius: 8,
+                            padding: "12px 14px",
+                            background: "#f8fafc",
+                            cursor: "pointer",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 6,
+                            transition: "border-color 0.15s, background 0.15s",
+                          }}
+                          title={`Open ${sec.getNumber(it)}`}
+                        >
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                            <b style={{ color: "#103567", fontSize: 13.5 }}>{sec.getNumber(it)}</b>
+                            {statusPill(sec.getStatus(it))}
+                          </div>
+                          <div style={{ fontSize: 12, color: "#334155" }}>
+                            {it.projectName || "—"}
+                            {it.location ? ` · ${it.location}` : ""}
+                          </div>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 2 }}>
+                            <small className="muted">
+                              {sec.getDate(it) ? dayjs(sec.getDate(it)).format("DD MMM YYYY") : "—"}
+                            </small>
+                            <b style={{ color: "#0f172a", fontSize: 13.5 }}>
+                              ₹{sec.getAmount(it).toLocaleString("en-IN")}
+                            </b>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 13, color: "#64748b", padding: "6px 0" }}>
+                      {sec.emptyText}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <>
@@ -322,7 +779,22 @@ export default function Customers() {
                 filteredCustomers.map((r, i) => (
                   <tr key={r._id || i}>
                     <td>
-                      <b>{r.customerId || `CUS-${1000 + i}`}</b>
+                      <button
+                        type="button"
+                        onClick={() => openCustomerDetail(r)}
+                        style={{
+                          background: "none",
+                          border: "none",
+                          padding: 0,
+                          cursor: "pointer",
+                          color: "#103567",
+                          fontWeight: 700,
+                          textDecoration: "underline",
+                        }}
+                        title="View customer quotations, proformas, orders & invoices"
+                      >
+                        {r.customerId || `CUS-${1000 + i}`}
+                      </button>
                     </td>
                     <td>
                       <div className="customer">

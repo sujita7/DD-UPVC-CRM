@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { salesOrderAPI, customerAPI, productAPI } from "../services/api";
 import { downloadExcelCsv } from "../utils/exportCsv";
+import ProformaInvoiceTemplate from "../components/ProformaInvoiceTemplate";
 import { UPVC_WINDOW_DESIGNS, WINDOW_DESIGN_CATEGORIES } from "../data/windowDesigns";
 
 function orderStatusPill(s) {
@@ -50,6 +52,7 @@ function getOrderCustomerDisplay(order) {
 
 export default function SalesOrders() {
   const { message } = App.useApp();
+  const location = useLocation();
   const [orders, setOrders] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
@@ -60,6 +63,7 @@ export default function SalesOrders() {
   // In-Page View Mode: "list" (register table) or "form" (dedicated full-page editor/viewer)
   const [viewMode, setViewMode] = useState("list");
   const [editingOrder, setEditingOrder] = useState(null);
+  const [activeTemplateOrder, setActiveTemplateOrder] = useState(null);
 
   // Quick category filters for windows and raw materials
   const [windowCategoryFilter, setWindowCategoryFilter] = useState("All Categories");
@@ -68,6 +72,7 @@ export default function SalesOrders() {
   const [form, setForm] = useState({
     customerId: "",
     projectName: "",
+    location: "",
     orderDate: dayjs().format("YYYY-MM-DD"),
     deliveryDate: dayjs().add(30, "day").format("YYYY-MM-DD"),
     status: "confirmed",
@@ -131,6 +136,16 @@ export default function SalesOrders() {
     fetchProducts();
   }, []);
 
+  useEffect(() => {
+    const openId = location.state?.openId;
+    if (!openId || orders.length === 0) return;
+    const match = orders.find((o) => (o._id || o.id) === openId);
+    if (match) {
+      handleOpenEdit(match);
+      window.history.replaceState({}, document.title);
+    }
+  }, [location.state, orders]);
+
   const handleOpenCreate = () => {
     setEditingOrder(null);
     setWindowCategoryFilter("All Categories");
@@ -138,6 +153,7 @@ export default function SalesOrders() {
     setForm({
       customerId: customers[0]?._id || customers[0]?.id || "",
       projectName: "Villa Window Installation",
+      location: "",
       orderDate: dayjs().format("YYYY-MM-DD"),
       deliveryDate: dayjs().add(30, "day").format("YYYY-MM-DD"),
       status: "confirmed",
@@ -223,7 +239,8 @@ export default function SalesOrders() {
         productCode: rm.productCode || "",
         description: rm.description || "",
         meter: rm.meter !== undefined && rm.meter !== null && Number(rm.meter) > 0 ? Number(rm.meter) : "",
-        sqFt: rm.sqFt !== undefined && rm.sqFt !== null && Number(rm.sqFt) > 0 ? Number(rm.sqFt) : "",
+        length: rm.length !== undefined && rm.length !== null ? rm.length : "",
+        packing: rm.packing !== undefined && rm.packing !== null ? rm.packing : "",
         quantity: rm.quantity !== undefined && rm.quantity !== null ? Number(rm.quantity) || 1 : 1,
         rate: rmRate,
         total: Number(rm.total) || 0,
@@ -258,6 +275,7 @@ export default function SalesOrders() {
     setForm({
       customerId: order.customer?._id || order.customer?.id || order.customer || "",
       projectName: order.projectName || "",
+      location: order.location || "",
       orderDate: order.orderDate ? dayjs(order.orderDate).format("YYYY-MM-DD") : dayjs().format("YYYY-MM-DD"),
       deliveryDate: order.deliveryDate ? dayjs(order.deliveryDate).format("YYYY-MM-DD") : dayjs().add(30, "day").format("YYYY-MM-DD"),
       status: order.status || "confirmed",
@@ -438,10 +456,12 @@ export default function SalesOrders() {
 
     const rate = Number(prod.pricePerMeter) > 0 ? Number(prod.pricePerMeter) : Number(prod.pricePerPiece) || 0;
     item.rate = rate;
-    const meter = Number(item.meter) > 0 ? Number(item.meter) : Number(prod.profileLength) || 5.8;
-    item.meter = meter;
+    const lenVal = Number(item.length) > 0 ? Number(item.length) : Number(prod.profileLength) || 5.8;
+    item.length = lenVal;
     const qty = Number(item.quantity) || 1;
-    item.total = meter > 0 ? Math.round(meter * rate * qty * 10) / 10 : Math.round(rate * qty * 10) / 10;
+    const meter = Math.round(lenVal * qty * 100) / 100;
+    item.meter = meter;
+    item.total = meter > 0 ? Math.round(meter * rate * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -449,11 +469,19 @@ export default function SalesOrders() {
   const handleRawMaterialChange = (idx, field, val) => {
     const updated = [...(form.rawMaterials || [])];
     const item = { ...updated[idx], [field]: val };
-    const meter = Number(field === "meter" ? val : item.meter) || 0;
     const qty = Number(field === "quantity" ? val : item.quantity) || 1;
+
+    if (field === "length" || field === "quantity") {
+      const lenNum = Number(field === "length" ? val : item.length) || 0;
+      if (lenNum > 0) {
+        item.meter = Math.round(lenNum * qty * 100) / 100;
+      }
+    }
+
+    const meter = Number(field === "meter" ? val : item.meter) || 0;
     const rate = Number(field === "rate" ? val : item.rate) || 0;
 
-    item.total = meter > 0 ? Math.round(meter * rate * qty * 10) / 10 : Math.round(rate * qty * 10) / 10;
+    item.total = meter > 0 ? Math.round(meter * rate * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -592,6 +620,7 @@ export default function SalesOrders() {
             }
           : {}),
         projectName: form.projectName,
+        location: form.location || "",
         orderDate: form.orderDate,
         deliveryDate: form.deliveryDate,
         status: form.status,
@@ -762,6 +791,14 @@ export default function SalesOrders() {
                   value={form.projectName}
                   onChange={(e) => setForm({ ...form, projectName: e.target.value })}
                   placeholder="e.g. Abhishek Jain Villa, Shahdol"
+                />
+              </div>
+              <div className="field">
+                <label>Location</label>
+                <input
+                  value={form.location}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  placeholder="e.g. Shahdol / Jabalpur"
                 />
               </div>
               <div className="field">
@@ -1604,6 +1641,7 @@ export default function SalesOrders() {
                 <th>Order #</th>
                 <th>Client</th>
                 <th>Project / Site</th>
+                <th>Location</th>
                 <th>Order Date</th>
                 <th>Target Delivery</th>
                 <th>Total Value</th>
@@ -1634,6 +1672,7 @@ export default function SalesOrders() {
                       </div>
                     </td>
                     <td>{r.projectName || "General Installation"}</td>
+                    <td>{r.location || "—"}</td>
                     <td>{r.orderDate ? dayjs(r.orderDate).format("DD MMM YYYY") : "Today"}</td>
                     <td>{r.deliveryDate ? dayjs(r.deliveryDate).format("DD MMM YYYY") : "30 Days"}</td>
                     <td>
@@ -1662,20 +1701,30 @@ export default function SalesOrders() {
                     <td>{orderStatusPill(r.status)}</td>
                     <td>{fulfillmentMeasurementPill(r.fulfillmentMeasurement)}</td>
                     <td>
-                      <button
-                        className="btn"
-                        style={{ padding: "6px 12px", fontWeight: 600, color: "var(--navy)" }}
-                        onClick={() => handleOpenEdit(r)}
-                      >
-                        View / Edit ↗
-                      </button>
+                      <div style={{ display: "inline-flex", gap: 6 }}>
+                        <button
+                          className="btn primary"
+                          style={{ padding: "5px 10px", fontSize: 12, background: "#103567", borderColor: "#103567" }}
+                          onClick={() => setActiveTemplateOrder(r)}
+                          title="Open exact DD UPVC Printable & Downloadable Template"
+                        >
+                          👁 View Template
+                        </button>
+                        <button
+                          className="btn"
+                          style={{ padding: "5px 10px", fontSize: 12, fontWeight: 600, color: "var(--navy)" }}
+                          onClick={() => handleOpenEdit(r)}
+                        >
+                          View / Edit ↗
+                        </button>
+                      </div>
                     </td>
                   </tr>
                   );
                 })
               ) : (
                 <tr>
-                  <td colSpan="10">
+                  <td colSpan="11">
                     <div className="emptyhint">
                       <b>No sales orders found</b>
                       {loading ? "Loading orders..." : "Click '+ Create sales order' to start a fabrication order."}
@@ -1690,6 +1739,15 @@ export default function SalesOrders() {
           Showing {filteredOrders.length} sales orders · DD UPVC Order Fulfillment Pipeline
         </div>
       </div>
+
+      {activeTemplateOrder && (
+        <ProformaInvoiceTemplate
+          order={activeTemplateOrder}
+          type="sales"
+          onClose={() => setActiveTemplateOrder(null)}
+          onRefresh={fetchOrders}
+        />
+      )}
     </>
   );
 }

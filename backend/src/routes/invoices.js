@@ -116,11 +116,16 @@ router.post("/api/invoices", requireAuth, async (req, res, next) => {
       rest.status === "partially-paid";
 
     const invTotal = Number(rest.totalAmount || rest.grandTotal || 0);
+    const paymentsReceivedTotal = Array.isArray(rest.paymentsReceived)
+      ? rest.paymentsReceived.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+      : 0;
     let resolvedPaid = 0;
     if (isSettled) {
       resolvedPaid = invTotal;
     } else if (isPartiallyPaid) {
-      resolvedPaid = Number(rest.paidAmount) || 0;
+      resolvedPaid = Math.max(Number(rest.paidAmount) || 0, paymentsReceivedTotal);
+    } else if (paymentsReceivedTotal > 0) {
+      resolvedPaid = paymentsReceivedTotal;
     } else {
       resolvedPaid = 0;
     }
@@ -184,13 +189,23 @@ router.put("/api/invoices/:id", requireAuth, async (req, res, next) => {
         : invoice.totalAmount || invoice.grandTotal || 0
     );
 
+    const paymentsReceivedTotal = Array.isArray(req.body.paymentsReceived)
+      ? req.body.paymentsReceived.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+      : null;
+
     if (isSettled) {
       req.body.paidAmount = invTotal;
       req.body.balanceAmount = 0;
     } else if (isPartiallyPaid) {
-      const p = Number(req.body.paidAmount) || 0;
+      const p =
+        paymentsReceivedTotal !== null
+          ? Math.max(Number(req.body.paidAmount) || 0, paymentsReceivedTotal)
+          : Number(req.body.paidAmount) || 0;
       req.body.paidAmount = p;
       req.body.balanceAmount = Math.max(0, invTotal - p);
+    } else if (paymentsReceivedTotal !== null && paymentsReceivedTotal > 0) {
+      req.body.paidAmount = paymentsReceivedTotal;
+      req.body.balanceAmount = Math.max(0, invTotal - paymentsReceivedTotal);
     } else if (req.body.paymentStatus === "due" || req.body.status === "due") {
       req.body.paidAmount = 0;
       req.body.balanceAmount = invTotal;

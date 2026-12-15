@@ -535,6 +535,7 @@ export async function initMySQLTables(pool) {
     await safeAddColumn("invoices", "clientState", "VARCHAR(100)");
     await safeAddColumn("invoices", "clientGst", "VARCHAR(50)");
     await safeAddColumn("invoices", "profileSeries", "VARCHAR(50) DEFAULT 'INVENTA'");
+    await safeAddColumn("quotations", "profileSeries", "VARCHAR(50) DEFAULT 'INVENTA'");
     await safeAddColumn("invoices", "glassType", "VARCHAR(100)");
     await safeAddColumn("invoices", "hardware", "VARCHAR(100)");
     await safeAddColumn("invoices", "discountPercentage", "DECIMAL(5,2) DEFAULT 0");
@@ -562,6 +563,11 @@ export async function initMySQLTables(pool) {
     await safeAddColumn("sales_orders", "discountAmount", "DECIMAL(15,2) DEFAULT 0");
     await safeAddColumn("sales_orders", "taxPercentage", "DECIMAL(5,2) DEFAULT 18");
     await safeAddColumn("sales_orders", "paymentsReceived", "LONGTEXT");
+    await safeAddColumn("quotations", "paymentsReceived", "LONGTEXT");
+    await safeAddColumn("invoices", "paymentsReceived", "LONGTEXT");
+    await safeAddColumn("quotations", "location", "VARCHAR(191)");
+    await safeAddColumn("invoices", "location", "VARCHAR(191)");
+    await safeAddColumn("sales_orders", "location", "VARCHAR(191)");
 
     console.log("✅ All MySQL tables and schema upgrades verified successfully.");
   } finally {

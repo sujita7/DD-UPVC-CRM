@@ -24,7 +24,7 @@ function extractAddressString(addr) {
   return String(addr);
 }
 
-export default function ProformaInvoiceTemplate({ proforma, dispatch, quotation, invoice, type = "proforma", onClose, onRefresh, settings: propSettings }) {
+export default function ProformaInvoiceTemplate({ proforma, dispatch, order, quotation, invoice, type = "proforma", onClose, onRefresh, settings: propSettings }) {
   const { message, modal } = App.useApp();
   const printRef = useRef(null);
   const [settings, setSettings] = useState(propSettings || null);
@@ -50,25 +50,32 @@ export default function ProformaInvoiceTemplate({ proforma, dispatch, quotation,
     };
   }, []);
 
-  const doc = quotation || proforma || dispatch || invoice;
+  const doc = quotation || proforma || dispatch || order || invoice;
   if (!doc) return null;
 
+  const isSales =
+    type === "sales" ||
+    (Boolean(order) && type !== "invoice" && type !== "proforma" && type !== "quotation" && type !== "dispatch") ||
+    (Boolean(doc.orderNumber) && !doc.invoiceNumber && !doc.quotationNumber);
   const isDispatch =
-    type === "dispatch" ||
-    doc.invoiceType === "dispatch" ||
-    Boolean(doc.invoiceNumber && doc.invoiceNumber.startsWith("DP-"));
+    !isSales &&
+    (type === "dispatch" ||
+      doc.invoiceType === "dispatch" ||
+      Boolean(doc.invoiceNumber && doc.invoiceNumber.startsWith("DP-")));
   const isInvoice =
+    !isSales &&
     !isDispatch &&
     (type === "invoice" ||
       (doc.invoiceNumber && !doc.invoiceNumber.startsWith("PI-") && type !== "proforma" && type !== "quotation"));
   const isQuote =
+    !isSales &&
     !isDispatch &&
     (type === "quotation" ||
       (Boolean(quotation) && type !== "invoice" && type !== "proforma") ||
       (Boolean(doc.quotationNumber) && !doc.invoiceNumber && type !== "invoice"));
-  const isProforma = !isQuote && !isInvoice && !isDispatch;
-  const docTitle = isDispatch ? "DISPATCH" : isQuote ? "QUOTATION" : isInvoice ? "TAX INVOICE" : "PROFORMA INVOICE";
-  const docTypeLabel = isDispatch ? "Dispatch" : isQuote ? "Quotation" : isInvoice ? "Tax Invoice" : "Proforma Invoice";
+  const isProforma = !isSales && !isQuote && !isInvoice && !isDispatch;
+  const docTitle = isSales ? "SALES ORDER" : isDispatch ? "DISPATCH" : isQuote ? "QUOTATION" : isInvoice ? "TAX INVOICE" : "PROFORMA INVOICE";
+  const docTypeLabel = isSales ? "Sales Order" : isDispatch ? "Dispatch" : isQuote ? "Quotation" : isInvoice ? "Tax Invoice" : "Proforma Invoice";
 
   const cust = doc.customerSnapshot || doc.customer || {};
   let billing = cust.billingAddress;
@@ -207,7 +214,7 @@ export default function ProformaInvoiceTemplate({ proforma, dispatch, quotation,
       const sqFt = Number(rm.sqFt) || 0;
       const qty = Number(rm.quantity) || 1;
       const rate = Number(rm.rate !== undefined && rm.rate !== null && rm.rate !== "" ? rm.rate : rm.unitPrice) || 0;
-      const t = Number(rm.total) || (rate * (sqFt > 0 ? sqFt : meter > 0 ? meter : 1) * qty);
+      const t = Number(rm.total) || (meter > 0 ? rate * meter : rate * qty);
       return acc + t;
     }, 0)
   );
@@ -284,7 +291,7 @@ export default function ProformaInvoiceTemplate({ proforma, dispatch, quotation,
     });
 
     const printDate = dayjs().format("DD-MMM-YYYY, hh:mm A");
-    const footerLabel = isDispatch ? "DD UPVC Dispatch" : isQuote ? "DD UPVC Quotation" : isInvoice ? "DD UPVC Tax Invoice" : "DD UPVC Proforma Invoice";
+    const footerLabel = isSales ? "DD UPVC Sales Order" : isDispatch ? "DD UPVC Dispatch" : isQuote ? "DD UPVC Quotation" : isInvoice ? "DD UPVC Tax Invoice" : "DD UPVC Proforma Invoice";
     const originalTitle = document.title;
     document.title = "DD UPVC";
 
@@ -572,8 +579,8 @@ export default function ProformaInvoiceTemplate({ proforma, dispatch, quotation,
     }
   };
 
-  const docNumber = doc.quotationNumber || doc.invoiceNumber || (isDispatch ? "DP-2026-0001" : isQuote ? "QT-2026-0001" : isInvoice ? "INV-2026-0001" : "PI-2026-0001");
-  const docDate = doc.quotationDate || doc.invoiceDate;
+  const docNumber = doc.orderNumber || doc.quotationNumber || doc.invoiceNumber || (isSales ? "SO-2026-0001" : isDispatch ? "DP-2026-0001" : isQuote ? "QT-2026-0001" : isInvoice ? "INV-2026-0001" : "PI-2026-0001");
+  const docDate = doc.orderDate || doc.quotationDate || doc.invoiceDate || doc.createdAt;
 
   return (
     <div className="proforma-template-overlay">
@@ -635,7 +642,7 @@ export default function ProformaInvoiceTemplate({ proforma, dispatch, quotation,
                 <span className="meta-val">{docDate ? dayjs(docDate).format("M/D/YYYY") : dayjs().format("M/D/YYYY")}</span>
               </div>
               <div className="ddupvc-meta-row">
-                <span className="meta-lbl">{isQuote ? "Quote No:-" : isDispatch ? "Dispatch No:-" : "Invoice No:-"}</span>
+                <span className="meta-lbl">{isSales ? "Order No:-" : isQuote ? "Quote No:-" : isDispatch ? "Dispatch No:-" : "Invoice No:-"}</span>
                 <span className="meta-val">{docNumber}</span>
               </div>
             </div>
@@ -784,7 +791,7 @@ export default function ProformaInvoiceTemplate({ proforma, dispatch, quotation,
                     const sqFt = Number(rm.sqFt) || 0;
                     const qty = Number(rm.quantity) || 1;
                     const rate = Number(rm.rate !== undefined && rm.rate !== null && rm.rate !== "" ? rm.rate : rm.unitPrice) || 0;
-                    const amt = Number(rm.total) || (rate * (sqFt > 0 ? sqFt : meter > 0 ? meter : 1) * qty);
+                    const amt = Number(rm.total) || (meter > 0 ? rate * meter : rate * qty);
                     const isLast = idx === validRawMaterials.length - 1;
 
                     return (
@@ -906,7 +913,7 @@ export default function ProformaInvoiceTemplate({ proforma, dispatch, quotation,
 
           {/* Footer Line for Printed / Downloaded PDF */}
           <div className="ddupvc-print-footer">
-            <span className="footer-left">{isDispatch ? "DD UPVC Dispatch" : isQuote ? "DD UPVC Quotation" : isInvoice ? "DD UPVC Tax Invoice" : "DD UPVC Proforma Invoice"}</span>
+            <span className="footer-left">{isSales ? "DD UPVC Sales Order" : isDispatch ? "DD UPVC Dispatch" : isQuote ? "DD UPVC Quotation" : isInvoice ? "DD UPVC Tax Invoice" : "DD UPVC Proforma Invoice"}</span>
             <span className="footer-right">Doc No: {docNumber}</span>
           </div>
         </div>

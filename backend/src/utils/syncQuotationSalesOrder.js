@@ -109,6 +109,7 @@ export async function ensureSalesOrderForApprovedQuotation(
     existingOrder.customer = customerId;
     existingOrder.customerSnapshot = customerSnapshot;
     existingOrder.projectName = projectName;
+    existingOrder.location = quotation.location || existingOrder.location || "";
     existingOrder.items = items;
     existingOrder.rawMaterials = rawMaterials;
     existingOrder.subtotal = subtotal;
@@ -132,11 +133,19 @@ export async function ensureSalesOrderForApprovedQuotation(
     4
   );
 
+  const quotationPayments = parseJsonArray(quotation.paymentsReceived).map((p) => ({
+    amount: Number(p.amount) || 0,
+    note: (p.note || "").trim(),
+    date: p.date || "",
+  }));
+  const quotationPaymentsTotal = quotationPayments.reduce((s, p) => s + p.amount, 0);
+
   const newOrder = new SalesOrder({
     orderNumber,
     customer: customerId,
     customerSnapshot,
     projectName,
+    location: quotation.location || "",
     orderDate: new Date(),
     deliveryDate: quotation.validUntil
       ? new Date(quotation.validUntil)
@@ -150,7 +159,8 @@ export async function ensureSalesOrderForApprovedQuotation(
     taxAmount,
     totalAmount,
     advancePaid: 0,
-    balanceDue: totalAmount,
+    paymentsReceived: quotationPayments,
+    balanceDue: Math.max(0, totalAmount - quotationPaymentsTotal),
     status: "confirmed",
     fulfillmentMeasurement: "tentative",
     quotation: quotationId,

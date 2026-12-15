@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { quotationAPI, customerAPI, productAPI, settingsAPI } from "../services/api";
 import { downloadExcelCsv } from "../utils/exportCsv";
 import ProformaInvoiceTemplate from "../components/ProformaInvoiceTemplate";
+import PaymentsReceivedSection from "../components/PaymentsReceivedSection";
 import { UPVC_WINDOW_DESIGNS, WINDOW_DESIGN_CATEGORIES } from "../data/windowDesigns";
 
 function statusPill(s) {
@@ -70,6 +72,7 @@ export function extractStateString(cust, billing) {
 
 export default function Quotations() {
   const { message, modal } = App.useApp();
+  const location = useLocation();
   const [quotations, setQuotations] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
@@ -93,6 +96,7 @@ export default function Quotations() {
   const [form, setForm] = useState({
     customerId: "",
     projectName: "",
+    location: "",
     clientAddress: "",
     clientCity: "",
     clientState: "",
@@ -131,6 +135,7 @@ export default function Quotations() {
       },
     ],
     rawMaterials: [],
+    paymentsReceived: [],
   });
 
   const fetchQuotations = async () => {
@@ -206,6 +211,16 @@ export default function Quotations() {
     fetchSettings();
   }, []);
 
+  useEffect(() => {
+    const openId = location.state?.openId;
+    if (!openId || quotations.length === 0) return;
+    const match = quotations.find((q) => (q._id || q.id) === openId);
+    if (match) {
+      handleViewOrEdit(match);
+      window.history.replaceState({}, document.title);
+    }
+  }, [location.state, quotations]);
+
   const handleCustomerSelect = (custId) => {
     if (!custId) {
       setForm((prev) => ({
@@ -273,6 +288,7 @@ export default function Quotations() {
       hardware: "",
       installationIncluded: true,
       discountPercentage: "",
+      paymentsReceived: [],
       taxPercentage: 18,
       termsAndConditions:
         "1. Installation work will be carried out on FOR basis as per finalized scope.\n2. Total project duration shall be 25 to 35 working days, starting after advance payment.\n3. 50% advance, 30% after dispatch (before unloading), and 20% after installation is mandatory.\n4. All payments must be cleared as per schedule to ensure smooth and timely execution.",
@@ -379,9 +395,8 @@ export default function Quotations() {
     };
 
     // Series fallback strictly to INVENTA or OPTIMA
-    const seriesVal = SERIES_OPTIONS.includes((quote.profileSeries || "").toUpperCase())
-      ? (quote.profileSeries || "").toUpperCase()
-      : "INVENTA";
+    const rawSeries = (quote.profileSeries || quote.specifications?.series || "").toUpperCase();
+    const seriesVal = SERIES_OPTIONS.includes(rawSeries) ? rawSeries : "INVENTA";
 
     const street = extractAddressString(quote.clientAddress) || extractAddressString(quote.customerSnapshot?.address) || extractAddressString(billing?.street) || extractAddressString(billing?.address) || "";
     const city = quote.clientCity || extractCityString(quote.customerSnapshot || quote.customer, billing);
@@ -390,6 +405,7 @@ export default function Quotations() {
     setForm({
       customerId: custId,
       projectName: quote.projectName || "",
+      location: quote.location || "",
       clientAddress: street,
       clientCity: city,
       clientState: state,
@@ -422,6 +438,13 @@ export default function Quotations() {
         rate: rm.rate !== undefined ? rm.rate : rm.unitPrice !== undefined ? rm.unitPrice : "",
         total: Number(rm.total) || 0,
       })),
+      paymentsReceived: (() => {
+        let pr = quote.paymentsReceived;
+        if (typeof pr === "string") {
+          try { pr = JSON.parse(pr); } catch { pr = []; }
+        }
+        return Array.isArray(pr) ? pr : [];
+      })(),
     });
     setViewMode("form");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -566,13 +589,15 @@ export default function Quotations() {
     item.productCode = prod.productCode || "";
     item.description = `${prod.name} ${prod.productCode ? `(${prod.productCode})` : ""}`;
 
-    // Auto-populate price per meter
+    // Auto-populate price per meter & length
     const rate = Number(prod.pricePerMeter) > 0 ? Number(prod.pricePerMeter) : Number(prod.pricePerPiece) || 0;
     item.rate = rate;
-    const meter = Number(item.meter) > 0 ? Number(item.meter) : Number(prod.profileLength) || 5.8;
-    item.meter = meter;
+    const lenVal = Number(item.length) > 0 ? Number(item.length) : Number(prod.profileLength) || 5.8;
+    item.length = lenVal;
     const qty = Number(item.quantity) || 1;
-    item.total = meter > 0 ? Math.round(meter * rate * qty * 10) / 10 : Math.round(rate * qty * 10) / 10;
+    const meter = Math.round(lenVal * qty * 100) / 100;
+    item.meter = meter;
+    item.total = meter > 0 ? Math.round(meter * rate * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -580,11 +605,19 @@ export default function Quotations() {
   const handleRawMaterialChange = (idx, field, val) => {
     const updated = [...form.rawMaterials];
     const item = { ...updated[idx], [field]: val };
-    const meter = Number(field === "meter" ? val : item.meter) || 0;
     const qty = Number(field === "quantity" ? val : item.quantity) || 1;
+
+    if (field === "length" || field === "quantity") {
+      const lenNum = Number(field === "length" ? val : item.length) || 0;
+      if (lenNum > 0) {
+        item.meter = Math.round(lenNum * qty * 100) / 100;
+      }
+    }
+
+    const meter = Number(field === "meter" ? val : item.meter) || 0;
     const rate = Number(field === "rate" ? val : item.rate) || 0;
 
-    item.total = meter > 0 ? Math.round(meter * rate * qty * 10) / 10 : Math.round(rate * qty * 10) / 10;
+    item.total = meter > 0 ? Math.round(meter * rate * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -672,6 +705,7 @@ export default function Quotations() {
       const payload = {
         customer: form.customerId,
         projectName: form.projectName,
+        location: form.location || "",
         clientAddress: extractAddressString(form.clientAddress),
         clientCity: form.clientCity,
         clientState: form.clientState,
@@ -728,6 +762,13 @@ export default function Quotations() {
         taxPercentage: gstPercent,
         taxAmount: tax,
         totalAmount,
+        paymentsReceived: (form.paymentsReceived || [])
+          .filter((p) => Number(p.amount) > 0 || (p.note && p.note.trim()))
+          .map((p) => ({
+            amount: Number(p.amount) || 0,
+            note: (p.note || "").trim(),
+            date: p.date || dayjs().format("YYYY-MM-DD"),
+          })),
       };
 
       if (editingQuotation) {
@@ -760,7 +801,18 @@ export default function Quotations() {
   const handleConvertToInvoice = async () => {
     if (!editingQuotation) return;
     if (editingQuotation.status === "converted") {
-      message.warning("This quotation is already converted into an invoice.");
+      if (!window.confirm("Unconvert this quotation from Invoice? This will revert the quotation status to Approved and remove the linked invoice.")) {
+        return;
+      }
+      try {
+        await quotationAPI.unconvertFromInvoice(editingQuotation._id);
+        message.success("Quotation unconverted from Invoice.");
+        setEditingQuotation({ ...editingQuotation, status: "approved", invoice: null });
+        setForm((prev) => ({ ...prev, status: "approved" }));
+        fetchQuotations();
+      } catch (err) {
+        message.error(err.response?.data?.message || "Failed to unconvert quotation.");
+      }
       return;
     }
     try {
@@ -977,14 +1029,14 @@ export default function Quotations() {
               <button
                 className="btn"
                 style={{
-                  color: editingQuotation.status === "converted" ? "#64748b" : "var(--blue)",
-                  borderColor: editingQuotation.status === "converted" ? "#cbd5e1" : "#bfdbfe",
-                  background: editingQuotation.status === "converted" ? "#f1f5f9" : "transparent",
+                  color: editingQuotation.status === "converted" ? "#b45309" : "var(--blue)",
+                  borderColor: editingQuotation.status === "converted" ? "#fde68a" : "#bfdbfe",
+                  background: editingQuotation.status === "converted" ? "#fffbeb" : "transparent",
                 }}
                 onClick={handleConvertToInvoice}
-                title={editingQuotation.status === "converted" ? "Already converted to invoice" : "Convert to Tax Invoice"}
+                title={editingQuotation.status === "converted" ? "Click to unconvert from invoice" : "Convert to Tax Invoice"}
               >
-                {editingQuotation.status === "converted" ? "✓ Converted to Invoice" : "➔ Convert to Invoice"}
+                {editingQuotation.status === "converted" ? "↺ Unconvert from Invoice" : "➔ Convert to Invoice"}
               </button>
             )}
             <button className="btn" onClick={() => setViewMode("list")}>
@@ -1024,6 +1076,14 @@ export default function Quotations() {
                   value={form.projectName}
                   onChange={(e) => setForm({ ...form, projectName: e.target.value })}
                   placeholder="e.g. Green Valley Residence"
+                />
+              </div>
+              <div className="field">
+                <label>Location</label>
+                <input
+                  value={form.location}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  placeholder="e.g. Shahdol / Jabalpur"
                 />
               </div>
               <div className="field">
@@ -1072,6 +1132,11 @@ export default function Quotations() {
                 </select>
               </div>
             </div>
+            <PaymentsReceivedSection
+              paymentsReceived={form.paymentsReceived}
+              onChange={(next) => setForm({ ...form, paymentsReceived: next })}
+              totalAmount={totalAmount}
+            />
           </div>
         </div>
 
@@ -1792,14 +1857,14 @@ export default function Quotations() {
               <button
                 className="btn"
                 style={{
-                  color: editingQuotation.status === "converted" ? "#64748b" : "var(--blue)",
-                  borderColor: editingQuotation.status === "converted" ? "#cbd5e1" : "#bfdbfe",
-                  background: editingQuotation.status === "converted" ? "#f1f5f9" : "transparent",
+                  color: editingQuotation.status === "converted" ? "#b45309" : "var(--blue)",
+                  borderColor: editingQuotation.status === "converted" ? "#fde68a" : "#bfdbfe",
+                  background: editingQuotation.status === "converted" ? "#fffbeb" : "transparent",
                 }}
                 onClick={handleConvertToInvoice}
-                title={editingQuotation.status === "converted" ? "Already converted to invoice" : "Convert to Tax Invoice"}
+                title={editingQuotation.status === "converted" ? "Click to unconvert from invoice" : "Convert to Tax Invoice"}
               >
-                {editingQuotation.status === "converted" ? "✓ Converted to Invoice" : "➔ Convert to Invoice"}
+                {editingQuotation.status === "converted" ? "↺ Unconvert from Invoice" : "➔ Convert to Invoice"}
               </button>
             )}
             <button className="btn" onClick={() => setViewMode("list")}>
@@ -1971,6 +2036,7 @@ export default function Quotations() {
                 <th>Quotation #</th>
                 <th>Client</th>
                 <th>Project Name</th>
+                <th>Location</th>
                 <th>Total Value</th>
                 <th>Status</th>
                 <th>Action</th>
@@ -1995,6 +2061,7 @@ export default function Quotations() {
                       </div>
                     </td>
                     <td>{r.projectName || "Residential Package"}</td>
+                    <td>{r.location || "—"}</td>
                     <td>
                       <b>₹{Number(r.totalAmount || 0).toLocaleString("en-IN")}</b>
                     </td>
@@ -2042,7 +2109,7 @@ export default function Quotations() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="6">
+                  <td colSpan="7">
                     <div className="emptyhint">
                       <b>No quotations found</b>
                       {loading ? "Loading quotations..." : "Click '+ New quotation' to build a cost estimate."}

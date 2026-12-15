@@ -216,6 +216,7 @@ router.post("/api/quotations/:id/convert-to-invoice", requireAuth, async (req, r
       quotation: quotation._id,
       quotationNumber: quotation.quotationNumber,
       projectName: quotation.projectName,
+      location: quotation.location || "",
       clientAddress: quotation.clientAddress,
       clientCity: quotation.clientCity,
       clientState: quotation.clientState,
@@ -267,6 +268,49 @@ router.post("/api/quotations/:id/convert-to-invoice", requireAuth, async (req, r
     }
 
     return res.status(201).json({ ok: true, message: "Quotation converted to invoice.", invoice, quotation });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/quotations/:id/unconvert-from-invoice - Revert converted quotation back to approved
+router.post("/api/quotations/:id/unconvert-from-invoice", requireAuth, async (req, res, next) => {
+  try {
+    const quotation = await Quotation.findById(req.params.id).lean();
+    if (!quotation) return res.status(404).json({ error: "NOT_FOUND", message: "Quotation not found." });
+
+    if (quotation.status !== "converted") {
+      return res.status(400).json({ error: "BAD_REQUEST", message: "Quotation is not converted." });
+    }
+
+    if (quotation.invoice) {
+      await Invoice.findByIdAndDelete(quotation.invoice);
+    }
+
+    const totalAmt = Number(quotation.totalAmount || quotation.grandTotal) || 0;
+    if (quotation.customer && totalAmt > 0) {
+      await Customer.findByIdAndUpdate(quotation.customer, {
+        $inc: { "financial.totalInvoiced": -totalAmt },
+      });
+    }
+
+    const updated = await Quotation.findByIdAndUpdate(
+      quotation._id,
+      {
+        $set: {
+          status: "approved",
+          invoice: null,
+          convertedAt: null,
+        },
+      },
+      { new: true }
+    );
+
+    return res.json({
+      ok: true,
+      message: "Quotation unconverted from invoice.",
+      quotation: updated,
+    });
   } catch (error) {
     return next(error);
   }

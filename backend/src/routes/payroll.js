@@ -479,8 +479,8 @@ router.post("/api/payroll/generate-bulk", requireAuth, async (req, res, next) =>
         // Overtime addition = overtime hours * (1-day salary / 9)
         const overtimePay = Math.round(overtimeHoursCount * oneHourSalary);
 
-        // Formula: { present + holidays + week offs + paid leave + (half day / 2) } * 1 day salary + overtime
-        const payableDays = presentCount + holidayCount + sundaysCount + paidLeaveCount + (halfDaysCount / 2);
+        // Formula: { present + holidays + paid leave + (half day / 2) } * 1 day salary + overtime (Sundays/week-offs excluded; only Sunday OT counts)
+        const payableDays = presentCount + holidayCount + paidLeaveCount + (halfDaysCount / 2);
         const earnedTillToday = Math.round(payableDays * oneDaySalary + overtimeHoursCount * oneHourSalary);
 
         const grossSalary = Math.round(

@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { invoiceAPI, customerAPI, productAPI } from "../services/api";
 import { downloadExcelCsv } from "../utils/exportCsv";
 import ProformaInvoiceTemplate from "../components/ProformaInvoiceTemplate";
+import PaymentsReceivedSection from "../components/PaymentsReceivedSection";
 import { UPVC_WINDOW_DESIGNS, WINDOW_DESIGN_CATEGORIES } from "../data/windowDesigns";
 
 function proformaStatusPill(s) {
@@ -20,6 +22,7 @@ function proformaStatusPill(s) {
 
 export default function Proforma() {
   const { message } = App.useApp();
+  const location = useLocation();
   const [proformas, setProformas] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
@@ -39,6 +42,8 @@ export default function Proforma() {
   const [editingProforma, setEditingProforma] = useState(null);
   const [form, setForm] = useState({
     customerId: "",
+    projectName: "",
+    location: "",
     invoiceNumber: "",
     invoiceDate: dayjs().format("YYYY-MM-DD"),
     dueDate: dayjs().add(15, "day").format("YYYY-MM-DD"),
@@ -69,6 +74,7 @@ export default function Proforma() {
       },
     ],
     rawMaterials: [],
+    paymentsReceived: [],
   });
 
   const fetchProformas = async () => {
@@ -107,6 +113,16 @@ export default function Proforma() {
     fetchProducts();
   }, []);
 
+  useEffect(() => {
+    const openId = location.state?.openId;
+    if (!openId || proformas.length === 0) return;
+    const match = proformas.find((p) => (p._id || p.id) === openId);
+    if (match) {
+      handleOpenEditModal(match);
+      window.history.replaceState({}, document.title);
+    }
+  }, [location.state, proformas]);
+
   const handleOpenCreateModal = () => {
     setEditingProforma(null);
     setForm({
@@ -141,6 +157,7 @@ export default function Proforma() {
         },
       ],
       rawMaterials: [],
+      paymentsReceived: [],
     });
     setViewMode("form");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -194,6 +211,8 @@ export default function Proforma() {
 
     setForm({
       customerId: pi.customer?._id || pi.customer || "",
+      projectName: pi.projectName || "",
+      location: pi.location || "",
       invoiceNumber: pi.invoiceNumber || "",
       invoiceDate: pi.invoiceDate ? dayjs(pi.invoiceDate).format("YYYY-MM-DD") : dayjs().format("YYYY-MM-DD"),
       dueDate: pi.dueDate ? dayjs(pi.dueDate).format("YYYY-MM-DD") : dayjs().add(15, "day").format("YYYY-MM-DD"),
@@ -222,6 +241,13 @@ export default function Proforma() {
         rate: rm.rate !== undefined ? rm.rate : rm.unitPrice !== undefined ? rm.unitPrice : "",
         total: Number(rm.total) || 0,
       })),
+      paymentsReceived: (() => {
+        let pr = pi.paymentsReceived;
+        if (typeof pr === "string") {
+          try { pr = JSON.parse(pr); } catch { pr = []; }
+        }
+        return Array.isArray(pr) ? pr : [];
+      })(),
     });
     setViewMode("form");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -407,10 +433,12 @@ export default function Proforma() {
 
     const rate = Number(prod.pricePerMeter) > 0 ? Number(prod.pricePerMeter) : Number(prod.pricePerPiece) || 0;
     item.rate = rate;
-    const meter = Number(item.meter) > 0 ? Number(item.meter) : Number(prod.profileLength) || 5.8;
-    item.meter = meter;
+    const lenVal = Number(item.length) > 0 ? Number(item.length) : Number(prod.profileLength) || 5.8;
+    item.length = lenVal;
     const qty = Number(item.quantity) || 1;
-    item.total = meter > 0 ? Math.round(meter * rate * qty * 10) / 10 : Math.round(rate * qty * 10) / 10;
+    const meter = Math.round(lenVal * qty * 100) / 100;
+    item.meter = meter;
+    item.total = meter > 0 ? Math.round(meter * rate * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -418,11 +446,19 @@ export default function Proforma() {
   const handleRawMaterialChange = (idx, field, val) => {
     const updated = [...(form.rawMaterials || [])];
     const item = { ...updated[idx], [field]: val };
-    const meter = Number(field === "meter" ? val : item.meter) || 0;
     const qty = Number(field === "quantity" ? val : item.quantity) || 1;
+
+    if (field === "length" || field === "quantity") {
+      const lenNum = Number(field === "length" ? val : item.length) || 0;
+      if (lenNum > 0) {
+        item.meter = Math.round(lenNum * qty * 100) / 100;
+      }
+    }
+
+    const meter = Number(field === "meter" ? val : item.meter) || 0;
     const rate = Number(field === "rate" ? val : item.rate) || 0;
 
-    item.total = meter > 0 ? Math.round(meter * rate * qty * 10) / 10 : Math.round(rate * qty * 10) / 10;
+    item.total = meter > 0 ? Math.round(meter * rate * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -510,6 +546,8 @@ export default function Proforma() {
       const payload = {
         invoiceType: "proforma",
         customer: form.customerId,
+        projectName: form.projectName || "",
+        location: form.location || "",
         invoiceNumber: form.invoiceNumber || undefined,
         invoiceDate: form.invoiceDate,
         dueDate: form.dueDate,
@@ -552,6 +590,13 @@ export default function Proforma() {
         taxAmount: tax,
         totalAmount,
         grandTotal: totalAmount,
+        paymentsReceived: (form.paymentsReceived || [])
+          .filter((p) => Number(p.amount) > 0 || (p.note && p.note.trim()))
+          .map((p) => ({
+            amount: Number(p.amount) || 0,
+            note: (p.note || "").trim(),
+            date: p.date || dayjs().format("YYYY-MM-DD"),
+          })),
       };
 
       if (editingProforma) {
@@ -693,7 +738,28 @@ export default function Proforma() {
                   onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
                 />
               </div>
+              <div className="field">
+                <label>Project / Site Name</label>
+                <input
+                  value={form.projectName || ""}
+                  onChange={(e) => setForm({ ...form, projectName: e.target.value })}
+                  placeholder="e.g. Green Valley Residence"
+                />
+              </div>
+              <div className="field">
+                <label>Location</label>
+                <input
+                  value={form.location || ""}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  placeholder="e.g. Shahdol / Jabalpur"
+                />
+              </div>
             </div>
+            <PaymentsReceivedSection
+              paymentsReceived={form.paymentsReceived}
+              onChange={(next) => setForm({ ...form, paymentsReceived: next })}
+              totalAmount={totalAmount}
+            />
           </div>
         </div>
 
@@ -1405,6 +1471,8 @@ export default function Proforma() {
               <tr>
                 <th>Proforma #</th>
                 <th>Client Details</th>
+                <th>Project Name</th>
+                <th>Location</th>
                 <th>Issue Date</th>
                 <th>Valid Until</th>
                 <th>Window Series</th>
@@ -1433,6 +1501,8 @@ export default function Proforma() {
                           </div>
                         </div>
                       </td>
+                      <td>{r.projectName || "—"}</td>
+                      <td>{r.location || "—"}</td>
                       <td>{r.invoiceDate ? dayjs(r.invoiceDate).format("DD MMM YYYY") : "Today"}</td>
                       <td>{r.dueDate ? dayjs(r.dueDate).format("DD MMM YYYY") : "15 Days"}</td>
                       <td>
@@ -1477,7 +1547,7 @@ export default function Proforma() {
                 })
               ) : (
                 <tr>
-                  <td colSpan="8">
+                  <td colSpan="10">
                     <div className="emptyhint">
                       <b>No proforma invoices found</b>
                       {loading ? "Loading proforma invoices..." : "Click '+ Create proforma' to issue a new preliminary invoice."}

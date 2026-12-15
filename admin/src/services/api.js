@@ -193,6 +193,7 @@ export const quotationAPI = {
   update: (id, data) => api.put(`/quotations/${id}`, data),
   delete: (id) => api.delete(`/quotations/${id}`),
   convertToInvoice: (id, data) => api.post(`/quotations/${id}/convert-to-invoice`, data),
+  unconvertFromInvoice: (id) => api.post(`/quotations/${id}/unconvert-from-invoice`),
   send: (id, data) => api.post(`/quotations/${id}/send`, data),
 };
 
