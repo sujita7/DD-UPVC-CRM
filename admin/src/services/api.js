@@ -183,6 +183,10 @@ export const invoiceAPI = {
   recordPayment: (id, data) => api.post(`/invoices/${id}/record-payment`, data),
   send: (id, data) => api.post(`/invoices/${id}/send`, data),
   cancel: (id) => api.post(`/invoices/${id}/cancel`),
+  convertToInvoice: (id) => api.post(`/invoices/${id}/convert-to-invoice`),
+  unconvertFromInvoice: (id) => api.post(`/invoices/${id}/unconvert-from-invoice`),
+  sendToDispatch: (id) => api.post(`/invoices/${id}/send-to-dispatch`),
+  unsendFromDispatch: (id) => api.post(`/invoices/${id}/unsend-from-dispatch`),
 };
 
 // Quotations
@@ -193,6 +197,7 @@ export const quotationAPI = {
   update: (id, data) => api.put(`/quotations/${id}`, data),
   delete: (id) => api.delete(`/quotations/${id}`),
   convertToInvoice: (id, data) => api.post(`/quotations/${id}/convert-to-invoice`, data),
+  convertToProforma: (id, data) => api.post(`/quotations/${id}/convert-to-proforma`, data),
   unconvertFromInvoice: (id) => api.post(`/quotations/${id}/unconvert-from-invoice`),
   send: (id, data) => api.post(`/quotations/${id}/send`, data),
 };

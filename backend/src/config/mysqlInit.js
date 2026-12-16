@@ -567,6 +567,8 @@ export async function initMySQLTables(pool) {
     await safeAddColumn("invoices", "paymentsReceived", "LONGTEXT");
     await safeAddColumn("quotations", "location", "VARCHAR(191)");
     await safeAddColumn("invoices", "location", "VARCHAR(191)");
+    await safeAddColumn("invoices", "convertedInvoiceId", "VARCHAR(36)");
+    await safeAddColumn("invoices", "dispatchedId", "VARCHAR(36)");
     await safeAddColumn("sales_orders", "location", "VARCHAR(191)");
 
     console.log("✅ All MySQL tables and schema upgrades verified successfully.");

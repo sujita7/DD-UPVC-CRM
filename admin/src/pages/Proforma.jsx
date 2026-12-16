@@ -191,20 +191,7 @@ export default function Proforma() {
         quantity: qty,
         total,
       };
-    }) : [
-      {
-        productId: "SW-02",
-        productCode: "SW-02",
-        windowType: "3 Track Sliding Window",
-        description: "3 Track Sliding Window",
-        width: 1785,
-        height: 2018,
-        sqFt: 39.63,
-        rate: 690,
-        quantity: 1,
-        total: 27344.7,
-      },
-    ];
+    }) : [];
 
     const mappedRaw = Array.isArray(pi.rawMaterials) ? pi.rawMaterials : [];
     const specs = pi.specifications || {};
@@ -614,16 +601,73 @@ export default function Proforma() {
   };
 
   const handleConvertToTaxInvoice = async (pi) => {
+    if (!pi) return;
+    if ((pi.status || "").toLowerCase() === "converted") {
+      if (!window.confirm(`Unconvert Proforma ${pi.invoiceNumber} from Invoice? This will remove the linked Tax Invoice.`)) return;
+      try {
+        const res = await invoiceAPI.unconvertFromInvoice(pi._id);
+        const reverted = res.data?.proforma;
+        message.success(res.data?.message || `Unconverted ${pi.invoiceNumber} from Tax Invoice.`);
+        if (editingProforma && editingProforma._id === pi._id) {
+          setEditingProforma(reverted || { ...editingProforma, status: "draft", convertedInvoiceId: null });
+          setForm((prev) => ({ ...prev, status: reverted?.status || "draft" }));
+        }
+        fetchProformas();
+      } catch (err) {
+        message.error(err.response?.data?.message || "Failed to unconvert from invoice.");
+      }
+      return;
+    }
     if (!window.confirm(`Convert Proforma ${pi.invoiceNumber} to official Tax Invoice?`)) return;
     try {
-      await invoiceAPI.update(pi._id, {
-        invoiceType: "tax-invoice",
-        status: "unpaid",
-      });
-      message.success(`Converted ${pi.invoiceNumber} to Tax Invoice!`);
+      const res = await invoiceAPI.convertToInvoice(pi._id);
+      message.success(res.data?.message || `Converted ${pi.invoiceNumber} to Tax Invoice!`);
+      if (editingProforma && editingProforma._id === pi._id) {
+        setEditingProforma(res.data?.proforma || { ...editingProforma, status: "converted" });
+        setForm((prev) => ({ ...prev, status: "converted" }));
+      }
       fetchProformas();
     } catch (err) {
-      message.error("Conversion failed.");
+      if (err.response?.status === 409 || err.response?.data?.error === "CONFLICT") {
+        message.warning(err.response?.data?.message || "This proforma is already converted to an invoice.");
+        fetchProformas();
+      } else {
+        message.error(err.response?.data?.message || "Conversion failed.");
+      }
+    }
+  };
+
+  const handleSendToDispatch = async (pi) => {
+    if (!pi) return;
+    if (pi.dispatchedId) {
+      if (!window.confirm(`Unsend Proforma ${pi.invoiceNumber} from Dispatch? This will remove the linked Dispatch document.`)) return;
+      try {
+        const res = await invoiceAPI.unsendFromDispatch(pi._id);
+        message.success(res.data?.message || `Unsent ${pi.invoiceNumber} from Dispatch.`);
+        if (editingProforma && editingProforma._id === pi._id) {
+          setEditingProforma(res.data?.proforma || { ...editingProforma, dispatchedId: null });
+        }
+        fetchProformas();
+      } catch (err) {
+        message.error(err.response?.data?.message || "Failed to unsend from Dispatch.");
+      }
+      return;
+    }
+    if (!window.confirm(`Send Proforma ${pi.invoiceNumber} to Dispatch?`)) return;
+    try {
+      const res = await invoiceAPI.sendToDispatch(pi._id);
+      message.success(res.data?.message || `Sent ${pi.invoiceNumber} to Dispatch!`);
+      if (editingProforma && editingProforma._id === pi._id) {
+        setEditingProforma(res.data?.proforma || { ...editingProforma, dispatchedId: res.data?.dispatch?._id });
+      }
+      fetchProformas();
+    } catch (err) {
+      if (err.response?.status === 409 || err.response?.data?.error === "CONFLICT") {
+        message.warning(err.response?.data?.message || "Already sent to Dispatch.");
+        fetchProformas();
+      } else {
+        message.error(err.response?.data?.message || "Failed to send to Dispatch.");
+      }
     }
   };
 
@@ -655,6 +699,7 @@ export default function Proforma() {
 
   // ── IF IN FULL-PAGE FORM MODE (NO MODAL OVERLAY) ─────────────────────────────
   if (viewMode === "form") {
+    const isConvertedLocked = (editingProforma?.status || "").toLowerCase() === "converted";
     return (
       <div style={{ maxWidth: 1200, margin: "0 auto", paddingBottom: 40 }}>
         {/* Navigation Breadcrumb & Back Bar */}
@@ -684,18 +729,56 @@ export default function Proforma() {
           </div>
           <div className="actions">
             {editingProforma && (
-              <button className="btn" style={{ color: "var(--red)", borderColor: "#fca5a5" }} onClick={handleDeleteProforma}>
-                🗑 Delete Proforma
-              </button>
+              <>
+                {!isConvertedLocked && (
+                  <button className="btn" style={{ color: "var(--red)", borderColor: "#fca5a5" }} onClick={handleDeleteProforma}>
+                    🗑 Delete Proforma
+                  </button>
+                )}
+                <button
+                  className="btn"
+                  style={{
+                    color: editingProforma.status === "converted" ? "#b45309" : "var(--blue)",
+                    borderColor: editingProforma.status === "converted" ? "#fde68a" : "#bfdbfe",
+                    background: editingProforma.status === "converted" ? "#fffbeb" : "#eff6ff",
+                  }}
+                  onClick={() => handleConvertToTaxInvoice(editingProforma)}
+                  title={editingProforma.status === "converted" ? "Click to unconvert from invoice" : "Convert to final Tax Invoice"}
+                >
+                  {editingProforma.status === "converted" ? "↺ Unconvert from Invoice" : "➔ Convert to Invoice"}
+                </button>
+                <button
+                  className="btn"
+                  style={{
+                    color: editingProforma.dispatchedId ? "#b45309" : "#0f766e",
+                    borderColor: editingProforma.dispatchedId ? "#fde68a" : "#99f6e4",
+                    background: editingProforma.dispatchedId ? "#fffbeb" : "#f0fdfa",
+                  }}
+                  onClick={() => handleSendToDispatch(editingProforma)}
+                  title={editingProforma.dispatchedId ? "Click to unsend from Dispatch" : "Send this Proforma to Dispatch page"}
+                >
+                  {editingProforma.dispatchedId ? "↺ Unsend from Dispatch" : "🚚 Send to Dispatch"}
+                </button>
+              </>
             )}
             <button className="btn" onClick={() => setViewMode("list")}>
               Cancel
             </button>
-            <button className="btn primary" onClick={handleSaveProforma} style={{ background: "#103567", borderColor: "#103567" }}>
-              💾 {editingProforma ? "Save Changes" : "Save Proforma Invoice"}
-            </button>
+            {!isConvertedLocked && (
+              <button className="btn primary" onClick={handleSaveProforma} style={{ background: "#103567", borderColor: "#103567" }}>
+                💾 {editingProforma ? "Save Changes" : "Save Proforma Invoice"}
+              </button>
+            )}
           </div>
         </div>
+
+        {isConvertedLocked && (
+          <div style={{ background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", padding: "10px 14px", borderRadius: 8, marginBottom: 16, fontSize: 13, fontWeight: 600 }}>
+            🔒 This proforma has been converted to an Invoice and is locked. Click <b>↺ Unconvert from Invoice</b> if you need to make changes.
+          </div>
+        )}
+
+        <fieldset disabled={isConvertedLocked} style={{ border: "none", padding: 0, margin: 0, pointerEvents: isConvertedLocked ? "none" : "auto", opacity: isConvertedLocked ? 0.85 : 1 }}>
 
         {/* Customer and Dates Grid Card */}
         <div className="card" style={{ marginBottom: 20 }}>
@@ -1315,22 +1398,54 @@ export default function Proforma() {
           </div>
         </div>
 
+        </fieldset>
+
         {/* Bottom Action Footer */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 24 }}>
           <div>
-            {editingProforma && (
+            {editingProforma && !isConvertedLocked && (
               <button className="btn" style={{ color: "var(--red)", borderColor: "#fca5a5" }} onClick={handleDeleteProforma}>
                 🗑 Delete Proforma
               </button>
             )}
           </div>
-          <div style={{ display: "flex", gap: 10 }}>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            {editingProforma && (
+              <>
+                <button
+                  className="btn"
+                  style={{
+                    color: editingProforma.status === "converted" ? "#b45309" : "var(--blue)",
+                    borderColor: editingProforma.status === "converted" ? "#fde68a" : "#bfdbfe",
+                    background: editingProforma.status === "converted" ? "#fffbeb" : "#eff6ff",
+                  }}
+                  onClick={() => handleConvertToTaxInvoice(editingProforma)}
+                  title={editingProforma.status === "converted" ? "Click to unconvert from invoice" : "Convert to final Tax Invoice"}
+                >
+                  {editingProforma.status === "converted" ? "↺ Unconvert from Invoice" : "➔ Convert to Invoice"}
+                </button>
+                <button
+                  className="btn"
+                  style={{
+                    color: editingProforma.dispatchedId ? "#b45309" : "#0f766e",
+                    borderColor: editingProforma.dispatchedId ? "#fde68a" : "#99f6e4",
+                    background: editingProforma.dispatchedId ? "#fffbeb" : "#f0fdfa",
+                  }}
+                  onClick={() => handleSendToDispatch(editingProforma)}
+                  title={editingProforma.dispatchedId ? "Click to unsend from Dispatch" : "Send this Proforma to Dispatch page"}
+                >
+                  {editingProforma.dispatchedId ? "↺ Unsend from Dispatch" : "🚚 Send to Dispatch"}
+                </button>
+              </>
+            )}
             <button className="btn" onClick={() => setViewMode("list")}>
               Cancel
             </button>
-            <button className="btn primary" onClick={handleSaveProforma} style={{ background: "#103567", borderColor: "#103567" }}>
-              💾 {editingProforma ? "Save Changes" : "Save Proforma Invoice"}
-            </button>
+            {!isConvertedLocked && (
+              <button className="btn primary" onClick={handleSaveProforma} style={{ background: "#103567", borderColor: "#103567" }}>
+                💾 {editingProforma ? "Save Changes" : "Save Proforma Invoice"}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1534,11 +1649,31 @@ export default function Proforma() {
                           </button>
                           <button
                             className="btn"
-                            style={{ padding: "5px 8px", fontSize: 11, color: "var(--blue)" }}
+                            style={{
+                              padding: "5px 8px",
+                              fontSize: 11,
+                              color: r.status === "converted" ? "#b45309" : "var(--blue)",
+                              borderColor: r.status === "converted" ? "#fde68a" : undefined,
+                              background: r.status === "converted" ? "#fffbeb" : undefined,
+                            }}
                             onClick={() => handleConvertToTaxInvoice(r)}
-                            title="Convert to final Tax Invoice"
+                            title={r.status === "converted" ? "Click to unconvert from invoice" : "Convert to final Tax Invoice"}
                           >
-                            ➔ Tax Inv
+                            {r.status === "converted" ? "↺ Unconvert" : "➔ Convert to Invoice"}
+                          </button>
+                          <button
+                            className="btn"
+                            style={{
+                              padding: "5px 8px",
+                              fontSize: 11,
+                              color: r.dispatchedId ? "#b45309" : "#0f766e",
+                              borderColor: r.dispatchedId ? "#fde68a" : "#99f6e4",
+                              background: r.dispatchedId ? "#fffbeb" : "#f0fdfa",
+                            }}
+                            onClick={() => handleSendToDispatch(r)}
+                            title={r.dispatchedId ? "Click to unsend from Dispatch" : "Send this Proforma to Dispatch page"}
+                          >
+                            {r.dispatchedId ? "↺ Unsend Dispatch" : "🚚 Send to Dispatch"}
                           </button>
                         </div>
                       </td>

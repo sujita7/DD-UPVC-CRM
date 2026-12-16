@@ -174,20 +174,7 @@ export default function Dispatch() {
         quantity: qty,
         total,
       };
-    }) : [
-      {
-        productId: "SW-02",
-        productCode: "SW-02",
-        windowType: "3 Track Sliding Window",
-        description: "3 Track Sliding Window",
-        width: 1785,
-        height: 2018,
-        sqFt: 39.63,
-        rate: 690,
-        quantity: 1,
-        total: 27344.7,
-      },
-    ];
+    }) : [];
 
     const mappedRaw = Array.isArray(pi.rawMaterials) ? pi.rawMaterials : [];
     const specs = pi.specifications || {};
@@ -627,6 +614,7 @@ export default function Dispatch() {
 
   // ── IF IN FULL-PAGE FORM MODE (NO MODAL OVERLAY) ─────────────────────────────
   if (viewMode === "form") {
+    const isConvertedLocked = (editingProforma?.status || "").toLowerCase() === "converted";
     return (
       <div style={{ maxWidth: 1200, margin: "0 auto", paddingBottom: 40 }}>
         {/* Navigation Breadcrumb & Back Bar */}
@@ -655,7 +643,7 @@ export default function Dispatch() {
             </p>
           </div>
           <div className="actions">
-            {editingProforma && (
+            {editingProforma && !isConvertedLocked && (
               <button className="btn" style={{ color: "var(--red)", borderColor: "#fca5a5" }} onClick={handleDeleteProforma}>
                 🗑 Delete Dispatch
               </button>
@@ -663,11 +651,21 @@ export default function Dispatch() {
             <button className="btn" onClick={() => setViewMode("list")}>
               Cancel
             </button>
-            <button className="btn primary" onClick={handleSaveProforma} style={{ background: "#103567", borderColor: "#103567" }}>
-              💾 {editingProforma ? "Save Changes" : "Save Dispatch"}
-            </button>
+            {!isConvertedLocked && (
+              <button className="btn primary" onClick={handleSaveProforma} style={{ background: "#103567", borderColor: "#103567" }}>
+                💾 {editingProforma ? "Save Changes" : "Save Dispatch"}
+              </button>
+            )}
           </div>
         </div>
+
+        {isConvertedLocked && (
+          <div style={{ background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", padding: "10px 14px", borderRadius: 8, marginBottom: 16, fontSize: 13, fontWeight: 600 }}>
+            🔒 This dispatch has been converted to an Invoice and is locked.
+          </div>
+        )}
+
+        <fieldset disabled={isConvertedLocked} style={{ border: "none", padding: 0, margin: 0, pointerEvents: isConvertedLocked ? "none" : "auto", opacity: isConvertedLocked ? 0.85 : 1 }}>
 
         {/* Customer and Dates Grid Card */}
         <div className="card" style={{ marginBottom: 20 }}>
@@ -1213,10 +1211,12 @@ export default function Dispatch() {
           </div>
         </div>
 
+        </fieldset>
+
         {/* Bottom Action Footer */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 24 }}>
           <div>
-            {editingProforma && (
+            {editingProforma && !isConvertedLocked && (
               <button className="btn" style={{ color: "var(--red)", borderColor: "#fca5a5" }} onClick={handleDeleteProforma}>
                 🗑 Delete Dispatch
               </button>
@@ -1226,9 +1226,11 @@ export default function Dispatch() {
             <button className="btn" onClick={() => setViewMode("list")}>
               Cancel
             </button>
-            <button className="btn primary" onClick={handleSaveProforma} style={{ background: "#103567", borderColor: "#103567" }}>
-              💾 {editingProforma ? "Save Changes" : "Save Dispatch"}
-            </button>
+            {!isConvertedLocked && (
+              <button className="btn primary" onClick={handleSaveProforma} style={{ background: "#103567", borderColor: "#103567" }}>
+                💾 {editingProforma ? "Save Changes" : "Save Dispatch"}
+              </button>
+            )}
           </div>
         </div>
       </div>

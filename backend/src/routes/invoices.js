@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
-import { Invoice, Customer, Payment } from "../models/index.js";
+import { Invoice, Customer, Payment, Quotation } from "../models/index.js";
 import { generateNextCode } from "../utils/generateCode.js";
 import { sendInvoiceEmail } from "../services/emailService.js";
 
@@ -171,6 +171,23 @@ router.put("/api/invoices/:id", requireAuth, async (req, res, next) => {
     const invoice = await Invoice.findById(req.params.id);
     if (!invoice) return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
 
+    const existingType = (invoice.invoiceType || "").toLowerCase();
+    if (existingType === "proforma" || existingType === "dispatch") {
+      let isLocked = (invoice.status || "").toLowerCase() === "converted";
+      if (!isLocked && invoice.quotation) {
+        const linkedQuote = await Quotation.findById(invoice.quotation).lean();
+        if (linkedQuote && linkedQuote.status === "converted") {
+          isLocked = true;
+        }
+      }
+      if (isLocked) {
+        return res.status(403).json({
+          error: "FORBIDDEN",
+          message: "Cannot modify a converted order. Unconvert it first if you need to make changes.",
+        });
+      }
+    }
+
     const isSettled =
       req.body.paymentStatus === "settle" ||
       req.body.paymentStatus === "paid" ||
@@ -231,6 +248,23 @@ router.post("/api/invoices/:id/record-payment", requireAuth, async (req, res, ne
 
     const invoice = await Invoice.findById(req.params.id);
     if (!invoice) return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
+
+    const existingType = (invoice.invoiceType || "").toLowerCase();
+    if (existingType === "proforma" || existingType === "dispatch") {
+      let isLocked = (invoice.status || "").toLowerCase() === "converted";
+      if (!isLocked && invoice.quotation) {
+        const linkedQuote = await Quotation.findById(invoice.quotation).lean();
+        if (linkedQuote && linkedQuote.status === "converted") {
+          isLocked = true;
+        }
+      }
+      if (isLocked) {
+        return res.status(403).json({
+          error: "FORBIDDEN",
+          message: "Cannot modify a converted order. Unconvert it first if you need to make changes.",
+        });
+      }
+    }
 
     if (invoice.paymentStatus === "paid") {
       return res.status(409).json({ error: "CONFLICT", message: "Invoice is already fully paid." });
@@ -316,6 +350,23 @@ router.post("/api/invoices/:id/cancel", requireAuth, async (req, res, next) => {
     const invoice = await Invoice.findById(req.params.id);
     if (!invoice) return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
 
+    const existingType = (invoice.invoiceType || "").toLowerCase();
+    if (existingType === "proforma" || existingType === "dispatch") {
+      let isLocked = (invoice.status || "").toLowerCase() === "converted";
+      if (!isLocked && invoice.quotation) {
+        const linkedQuote = await Quotation.findById(invoice.quotation).lean();
+        if (linkedQuote && linkedQuote.status === "converted") {
+          isLocked = true;
+        }
+      }
+      if (isLocked) {
+        return res.status(403).json({
+          error: "FORBIDDEN",
+          message: "Cannot modify a converted order. Unconvert it first if you need to make changes.",
+        });
+      }
+    }
+
     if (invoice.paymentStatus === "paid") {
       return res.status(403).json({ error: "FORBIDDEN", message: "Cannot cancel a paid invoice." });
     }
@@ -336,9 +387,32 @@ router.delete("/api/invoices/:id", requireAuth, async (req, res, next) => {
     const invoice = await Invoice.findById(req.params.id);
     if (!invoice) return res.status(404).json({ error: "NOT_FOUND", message: "Invoice not found." });
 
+    const existingType = (invoice.invoiceType || "").toLowerCase();
+    if (existingType === "proforma" || existingType === "dispatch") {
+      let isLocked = (invoice.status || "").toLowerCase() === "converted";
+      if (!isLocked && invoice.quotation) {
+        const linkedQuote = await Quotation.findById(invoice.quotation).lean();
+        if (linkedQuote && linkedQuote.status === "converted") {
+          isLocked = true;
+        }
+      }
+      if (isLocked) {
+        return res.status(403).json({
+          error: "FORBIDDEN",
+          message: "Cannot modify a converted order. Unconvert it first if you need to make changes.",
+        });
+      }
+    }
+
     const invType = (invoice.invoiceType || "").toLowerCase();
     const isProforma = invType === "proforma";
     const isDispatch = invType === "dispatch";
+    if ((isProforma || isDispatch) && (invoice.status || "").toLowerCase() === "converted") {
+      return res.status(403).json({
+        error: "FORBIDDEN",
+        message: "Cannot delete a converted order. Unconvert it first.",
+      });
+    }
     if (!isProforma && !isDispatch && invoice.status !== "draft") {
       return res.status(403).json({ error: "FORBIDDEN", message: "Only draft invoices can be deleted." });
     }
@@ -347,6 +421,218 @@ router.delete("/api/invoices/:id", requireAuth, async (req, res, next) => {
     return res.json({
       ok: true,
       message: isProforma ? "Proforma invoice deleted." : isDispatch ? "Dispatch deleted." : "Invoice deleted.",
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/invoices/:id/convert-to-invoice - Convert Proforma to Tax Invoice (preserving all details)
+router.post("/api/invoices/:id/convert-to-invoice", requireAuth, async (req, res, next) => {
+  try {
+    const proforma = await Invoice.findById(req.params.id).lean();
+    if (!proforma) return res.status(404).json({ error: "NOT_FOUND", message: "Proforma invoice not found." });
+
+    if ((proforma.status || "").toLowerCase() === "converted") {
+      return res.status(409).json({
+        error: "CONFLICT",
+        message: `Proforma ${proforma.invoiceNumber} is already converted to an invoice.`,
+      });
+    }
+
+    if (proforma.quotation) {
+      const existingTaxInv = await Invoice.findOne({
+        quotation: proforma.quotation,
+        invoiceType: "tax-invoice",
+      }).lean();
+      if (existingTaxInv) {
+        return res.status(409).json({
+          error: "CONFLICT",
+          message: `An invoice (${existingTaxInv.invoiceNumber}) already exists for this quotation/proforma.`,
+        });
+      }
+    }
+
+    const invoiceNumber = await generateNextCode(
+      Invoice,
+      "invoiceNumber",
+      `INV-${new Date().getFullYear()}-`,
+      4
+    );
+
+    let paymentsReceived = proforma.paymentsReceived || [];
+    if (typeof paymentsReceived === "string") {
+      try { paymentsReceived = JSON.parse(paymentsReceived); } catch { paymentsReceived = []; }
+    }
+    if (!Array.isArray(paymentsReceived)) paymentsReceived = [];
+
+    const totalAmt = Number(proforma.totalAmount || proforma.grandTotal) || 0;
+    const prSum = paymentsReceived.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+    const paidAmt = Math.min(totalAmt, Math.max(Number(proforma.paidAmount) || 0, prSum));
+    const balanceAmt = Math.max(0, totalAmt - paidAmt);
+    const invPayStatus =
+      totalAmt > 0 && balanceAmt === 0
+        ? "paid"
+        : paidAmt > 0
+        ? "partially-paid"
+        : "due";
+
+    const { _id, id, createdAt, updatedAt, ...restFields } = proforma;
+    const taxInvoice = new Invoice({
+      ...restFields,
+      invoiceNumber,
+      invoiceType: "tax-invoice",
+      paymentsReceived,
+      paidAmount: paidAmt,
+      balanceAmount: balanceAmt,
+      status: invPayStatus,
+      paymentStatus: invPayStatus,
+      invoiceDate: new Date(),
+      createdBy: req.admin?._id || proforma.createdBy || null,
+    });
+
+    await taxInvoice.save();
+    const updatedProforma = await Invoice.findByIdAndUpdate(
+      proforma._id,
+      { $set: { status: "converted", convertedInvoiceId: taxInvoice._id } },
+      { new: true }
+    );
+
+    if (proforma.quotation) {
+      await Quotation.findByIdAndUpdate(proforma.quotation, {
+        $set: { status: "converted", invoice: taxInvoice._id, convertedAt: new Date() },
+      });
+    }
+
+    return res.status(201).json({
+      ok: true,
+      message: `Converted ${proforma.invoiceNumber} to Tax Invoice ${invoiceNumber}.`,
+      invoice: taxInvoice,
+      proforma: updatedProforma,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/invoices/:id/unconvert-from-invoice - Revert converted Proforma and remove linked Tax Invoice
+router.post("/api/invoices/:id/unconvert-from-invoice", requireAuth, async (req, res, next) => {
+  try {
+    const proforma = await Invoice.findById(req.params.id).lean();
+    if (!proforma) return res.status(404).json({ error: "NOT_FOUND", message: "Proforma invoice not found." });
+
+    if ((proforma.status || "").toLowerCase() !== "converted" && !proforma.convertedInvoiceId) {
+      return res.status(400).json({ error: "BAD_REQUEST", message: "Proforma is not converted." });
+    }
+
+    if (proforma.convertedInvoiceId) {
+      await Invoice.findByIdAndDelete(proforma.convertedInvoiceId);
+    }
+
+    const totalAmt = Number(proforma.totalAmount || proforma.grandTotal) || 0;
+    const paidAmt = Number(proforma.paidAmount) || 0;
+    const revertedStatus =
+      totalAmt > 0 && paidAmt >= totalAmt
+        ? "paid"
+        : paidAmt > 0
+        ? "partially-paid"
+        : "draft";
+
+    const updatedProforma = await Invoice.findByIdAndUpdate(
+      proforma._id,
+      { $set: { status: revertedStatus, convertedInvoiceId: null } },
+      { new: true }
+    );
+
+    if (proforma.quotation) {
+      await Quotation.findByIdAndUpdate(proforma.quotation, {
+        $set: { status: "approved", invoice: null, convertedAt: null },
+      });
+    }
+
+    return res.json({
+      ok: true,
+      message: `Unconverted ${proforma.invoiceNumber} from Tax Invoice.`,
+      proforma: updatedProforma,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/invoices/:id/send-to-dispatch - Create a Dispatch document from Proforma (once)
+router.post("/api/invoices/:id/send-to-dispatch", requireAuth, async (req, res, next) => {
+  try {
+    const proforma = await Invoice.findById(req.params.id).lean();
+    if (!proforma) return res.status(404).json({ error: "NOT_FOUND", message: "Proforma invoice not found." });
+
+    if (proforma.dispatchedId) {
+      return res.status(409).json({
+        error: "CONFLICT",
+        message: `Proforma ${proforma.invoiceNumber} has already been sent to Dispatch.`,
+      });
+    }
+
+    const dispatchNumber = await generateNextCode(
+      Invoice,
+      "invoiceNumber",
+      `DP-${new Date().getFullYear()}-`,
+      4
+    );
+
+    const { _id, id, createdAt, updatedAt, convertedInvoiceId, dispatchedId, ...restFields } = proforma;
+    const dispatchDoc = new Invoice({
+      ...restFields,
+      invoiceNumber: dispatchNumber,
+      invoiceType: "dispatch",
+      status: "draft",
+      paymentStatus: "due",
+      paidAmount: 0,
+      balanceAmount: 0,
+      paymentsReceived: [],
+      invoiceDate: new Date(),
+      createdBy: req.admin?._id || proforma.createdBy || null,
+    });
+
+    await dispatchDoc.save();
+    const updatedProforma = await Invoice.findByIdAndUpdate(
+      proforma._id,
+      { $set: { dispatchedId: dispatchDoc._id } },
+      { new: true }
+    );
+
+    return res.status(201).json({
+      ok: true,
+      message: `Sent ${proforma.invoiceNumber} to Dispatch (${dispatchNumber}).`,
+      dispatch: dispatchDoc,
+      proforma: updatedProforma,
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/invoices/:id/unsend-from-dispatch - Remove linked Dispatch document and revert Proforma
+router.post("/api/invoices/:id/unsend-from-dispatch", requireAuth, async (req, res, next) => {
+  try {
+    const proforma = await Invoice.findById(req.params.id).lean();
+    if (!proforma) return res.status(404).json({ error: "NOT_FOUND", message: "Proforma invoice not found." });
+
+    if (!proforma.dispatchedId) {
+      return res.status(400).json({ error: "BAD_REQUEST", message: "Proforma has not been sent to Dispatch." });
+    }
+
+    await Invoice.findByIdAndDelete(proforma.dispatchedId);
+    const updatedProforma = await Invoice.findByIdAndUpdate(
+      proforma._id,
+      { $set: { dispatchedId: null } },
+      { new: true }
+    );
+
+    return res.json({
+      ok: true,
+      message: `Unsent ${proforma.invoiceNumber} from Dispatch.`,
+      proforma: updatedProforma,
     });
   } catch (error) {
     return next(error);

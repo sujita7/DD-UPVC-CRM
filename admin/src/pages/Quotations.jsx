@@ -830,6 +830,22 @@ export default function Quotations() {
     }
   };
 
+  const handleConvertToProforma = async () => {
+    if (!editingQuotation) return;
+    try {
+      const res = await quotationAPI.convertToProforma(editingQuotation._id);
+      message.success(res.data?.message || "Quotation converted to Proforma Invoice!");
+      setViewMode("list");
+      fetchQuotations();
+    } catch (err) {
+      if (err.response?.status === 409 || err.response?.data?.error === "CONFLICT") {
+        message.warning(err.response?.data?.message || "Proforma already created for this quotation.");
+      } else {
+        message.error(err.response?.data?.message || "Failed to convert quotation to proforma.");
+      }
+    }
+  };
+
   const handleOpenPreviewFromForm = () => {
     const cust = customers.find((c) => c._id === form.customerId || c.id === form.customerId);
 
@@ -981,6 +997,7 @@ export default function Quotations() {
 
   // ── IF IN FULL-PAGE FORM MODE (NO MODAL OVERLAY) ─────────────────────────────
   if (viewMode === "form") {
+    const isConvertedLocked = editingQuotation?.status === "converted";
     return (
       <div style={{ maxWidth: 1200, margin: "0 auto", paddingBottom: 40 }}>
         {/* Navigation Breadcrumb & Back Bar */}
@@ -1020,7 +1037,7 @@ export default function Quotations() {
             >
               👁 View Quotation Template
             </button>
-            {editingQuotation && (
+            {editingQuotation && !isConvertedLocked && (
               <button className="btn" style={{ color: "var(--red)", borderColor: "#fca5a5" }} onClick={handleDeleteQuotation}>
                 🗑 Delete
               </button>
@@ -1039,14 +1056,38 @@ export default function Quotations() {
                 {editingQuotation.status === "converted" ? "↺ Unconvert from Invoice" : "➔ Convert to Invoice"}
               </button>
             )}
+            {editingQuotation && (
+              <button
+                className="btn"
+                style={{
+                  color: "#0f766e",
+                  borderColor: "#99f6e4",
+                  background: "#f0fdfa",
+                }}
+                onClick={handleConvertToProforma}
+                title="Convert to Proforma Invoice"
+              >
+                ➔ Convert to Proforma
+              </button>
+            )}
             <button className="btn" onClick={() => setViewMode("list")}>
               Cancel
             </button>
-            <button className="btn primary" onClick={handleSaveQuotation} style={{ background: "#103567", borderColor: "#103567" }}>
-              💾 {editingQuotation ? "Save Quotation Changes" : "Draft Quotation"}
-            </button>
+            {!isConvertedLocked && (
+              <button className="btn primary" onClick={handleSaveQuotation} style={{ background: "#103567", borderColor: "#103567" }}>
+                💾 {editingQuotation ? "Save Quotation Changes" : "Draft Quotation"}
+              </button>
+            )}
           </div>
         </div>
+
+        {isConvertedLocked && (
+          <div style={{ background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", padding: "10px 14px", borderRadius: 8, marginBottom: 16, fontSize: 13, fontWeight: 600 }}>
+            🔒 This quotation has been converted to an Invoice and is locked. Click <b>↺ Unconvert from Invoice</b> if you need to make changes.
+          </div>
+        )}
+
+        <fieldset disabled={isConvertedLocked} style={{ border: "none", padding: 0, margin: 0, pointerEvents: isConvertedLocked ? "none" : "auto", opacity: isConvertedLocked ? 0.85 : 1 }}>
 
         {/* Section 1: Customer & Site Details Card */}
         <div className="card" style={{ marginBottom: 20 }}>
@@ -1822,6 +1863,8 @@ export default function Quotations() {
           </div>
         </div>
 
+        </fieldset>
+
         {/* Bottom Actions Bar */}
         <div
           style={{
@@ -1867,12 +1910,28 @@ export default function Quotations() {
                 {editingQuotation.status === "converted" ? "↺ Unconvert from Invoice" : "➔ Convert to Invoice"}
               </button>
             )}
+            {editingQuotation && (
+              <button
+                className="btn"
+                style={{
+                  color: "#0f766e",
+                  borderColor: "#99f6e4",
+                  background: "#f0fdfa",
+                }}
+                onClick={handleConvertToProforma}
+                title="Convert to Proforma Invoice"
+              >
+                ➔ Convert to Proforma
+              </button>
+            )}
             <button className="btn" onClick={() => setViewMode("list")}>
               Cancel
             </button>
-            <button className="btn primary" onClick={handleSaveQuotation} style={{ background: "#103567", borderColor: "#103567" }}>
-              💾 {editingQuotation ? "Save Quotation Changes" : "Draft Quotation"}
-            </button>
+            {!isConvertedLocked && (
+              <button className="btn primary" onClick={handleSaveQuotation} style={{ background: "#103567", borderColor: "#103567" }}>
+                💾 {editingQuotation ? "Save Quotation Changes" : "Draft Quotation"}
+              </button>
+            )}
           </div>
         </div>
 
