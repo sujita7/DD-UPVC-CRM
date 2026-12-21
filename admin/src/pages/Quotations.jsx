@@ -1122,7 +1122,7 @@ export default function Quotations() {
               <div className="field">
                 <label>Location</label>
                 <input
-                  value={form.location}
+                  value={form.location || ""}
                   onChange={(e) => setForm({ ...form, location: e.target.value })}
                   placeholder="e.g. Shahdol / Jabalpur"
                 />

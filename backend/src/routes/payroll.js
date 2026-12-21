@@ -172,8 +172,9 @@ router.post("/api/payroll", requireAuth, async (req, res, next) => {
     }
 
     const baseSalary = Number(emp.baseSalary || emp.salary?.basic || emp.salary?.grossSalary || 0);
-    // 1-Day Salary = Base Salary ÷ Total Days in Month (28/29/30/31)
-    const oneDaySalary = daysInMonth > 0 ? (baseSalary / daysInMonth) : 0;
+    // 1-Day Salary = Base Salary ÷ (Total Days in Month - Sundays)
+    const salaryDivisorDays = Math.max(1, daysInMonth - sundaysCount);
+    const oneDaySalary = baseSalary / salaryDivisorDays;
     // Overtime 1-Hour Salary = 1-Day Salary ÷ 9 hours
     const oneHourSalary = oneDaySalary > 0 ? (oneDaySalary / 9) : 0;
 
@@ -467,8 +468,9 @@ router.post("/api/payroll/generate-bulk", requireAuth, async (req, res, next) =>
         };
 
         const baseSalary = Number(emp.baseSalary || emp.salary?.basic || emp.salary?.grossSalary || 0);
-        // 1-Day Salary = Base Salary ÷ Total Days in Month (28/29/30/31)
-        const oneDaySalary = daysInMonth > 0 ? (baseSalary / daysInMonth) : 0;
+        // 1-Day Salary = Base Salary ÷ (Total Days in Month - Sundays)
+        const salaryDivisorDays = Math.max(1, daysInMonth - sundaysCount);
+        const oneDaySalary = baseSalary / salaryDivisorDays;
         // Overtime 1-Hour Salary = 1-Day Salary ÷ 9 hours
         const oneHourSalary = oneDaySalary > 0 ? (oneDaySalary / 9) : 0;
 

@@ -276,6 +276,18 @@ router.post("/api/quotations/:id/convert-to-invoice", requireAuth, async (req, r
       });
     }
 
+    const existingInvoice = await Invoice.findOne({
+      quotation: quotation._id,
+      invoiceType: "tax-invoice",
+    }).lean();
+    if (existingInvoice) {
+      return res.status(409).json({
+        error: "CONFLICT",
+        message: `An invoice (${existingInvoice.invoiceNumber}) already exists for this quotation.`,
+        invoiceId: existingInvoice._id,
+      });
+    }
+
     const { dueDate, ...overrides } = req.body || {};
     const { invoice, totalAmt } = await buildInvoiceFromQuotation(quotation, {
       invoiceType: "tax-invoice",
@@ -284,7 +296,7 @@ router.post("/api/quotations/:id/convert-to-invoice", requireAuth, async (req, r
       adminId: req.admin?._id || null,
     });
 
-    // Mark quotation as converted
+    // Mark quotation and any linked proforma/dispatch as converted
     await Quotation.findByIdAndUpdate(quotation._id, {
       $set: {
         status: "converted",
@@ -292,6 +304,15 @@ router.post("/api/quotations/:id/convert-to-invoice", requireAuth, async (req, r
         convertedAt: new Date(),
       },
     });
+    const linkedDocs = await Invoice.find({ quotation: quotation._id }).lean();
+    for (const doc of linkedDocs) {
+      const t = (doc.invoiceType || "").toLowerCase();
+      if (t === "proforma" || t === "dispatch") {
+        await Invoice.findByIdAndUpdate(doc._id, {
+          $set: { status: "converted", convertedInvoiceId: invoice._id },
+        });
+      }
+    }
 
     // Update customer financial
     if (quotation.customer) {
@@ -369,10 +390,15 @@ router.post("/api/quotations/:id/unconvert-from-invoice", requireAuth, async (re
       { new: true }
     );
 
-    await Invoice.updateMany(
-      { quotation: quotation._id, invoiceType: "proforma", status: "converted" },
-      { $set: { status: "draft", convertedInvoiceId: null } }
-    );
+    const linkedDocs = await Invoice.find({ quotation: quotation._id }).lean();
+    for (const doc of linkedDocs) {
+      const t = (doc.invoiceType || "").toLowerCase();
+      if (t === "proforma" && (doc.status || "").toLowerCase() === "converted") {
+        await Invoice.findByIdAndUpdate(doc._id, {
+          $set: { status: "draft", convertedInvoiceId: null },
+        });
+      }
+    }
 
     return res.json({
       ok: true,

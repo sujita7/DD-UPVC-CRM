@@ -153,7 +153,10 @@ export default function Invoices() {
     setLoading(true);
     try {
       const res = await invoiceAPI.list({ limit: 100 });
-      setInvoices(res.data?.invoices || res.data?.data?.invoices || []);
+      const list = (res.data?.invoices || res.data?.data?.invoices || []).filter(
+        (inv) => !["proforma", "dispatch"].includes((inv.invoiceType || "").toLowerCase())
+      );
+      setInvoices(list);
     } catch (err) {
       console.error("Failed to fetch invoices:", err);
     } finally {

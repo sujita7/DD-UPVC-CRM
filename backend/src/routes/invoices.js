@@ -433,7 +433,7 @@ router.post("/api/invoices/:id/convert-to-invoice", requireAuth, async (req, res
     const proforma = await Invoice.findById(req.params.id).lean();
     if (!proforma) return res.status(404).json({ error: "NOT_FOUND", message: "Proforma invoice not found." });
 
-    if ((proforma.status || "").toLowerCase() === "converted") {
+    if ((proforma.status || "").toLowerCase() === "converted" || proforma.convertedInvoiceId) {
       return res.status(409).json({
         error: "CONFLICT",
         message: `Proforma ${proforma.invoiceNumber} is already converted to an invoice.`,
@@ -441,6 +441,13 @@ router.post("/api/invoices/:id/convert-to-invoice", requireAuth, async (req, res
     }
 
     if (proforma.quotation) {
+      const linkedQuote = await Quotation.findById(proforma.quotation).lean();
+      if (linkedQuote && linkedQuote.status === "converted") {
+        return res.status(409).json({
+          error: "CONFLICT",
+          message: `Quotation ${linkedQuote.quotationNumber || ""} has already been converted to an invoice.`,
+        });
+      }
       const existingTaxInv = await Invoice.findOne({
         quotation: proforma.quotation,
         invoiceType: "tax-invoice",
@@ -502,6 +509,15 @@ router.post("/api/invoices/:id/convert-to-invoice", requireAuth, async (req, res
       await Quotation.findByIdAndUpdate(proforma.quotation, {
         $set: { status: "converted", invoice: taxInvoice._id, convertedAt: new Date() },
       });
+      const linkedDocs = await Invoice.find({ quotation: proforma.quotation }).lean();
+      for (const doc of linkedDocs) {
+        const t = (doc.invoiceType || "").toLowerCase();
+        if (t === "proforma" || t === "dispatch") {
+          await Invoice.findByIdAndUpdate(doc._id, {
+            $set: { status: "converted", convertedInvoiceId: taxInvoice._id },
+          });
+        }
+      }
     }
 
     return res.status(201).json({

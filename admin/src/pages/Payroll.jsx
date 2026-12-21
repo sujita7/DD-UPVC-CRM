@@ -281,8 +281,9 @@ function PayrollContent() {
             0,
         );
 
-        // 1-Day Salary = Base Salary ÷ Total Days in Month (28/29/30/31)
-        const oneDaySalary = daysInMonth > 0 ? monthlySalary / daysInMonth : 0;
+        // 1-Day Salary = Base Salary ÷ (Total Days in Month - Sundays)
+        const salaryDivisorDays = Math.max(1, daysInMonth - sundaysCount);
+        const oneDaySalary = monthlySalary / salaryDivisorDays;
         // Overtime 1-Hour Salary = 1-Day Salary ÷ 9 hours
         const oneHourSalary = oneDaySalary > 0 ? oneDaySalary / 9 : 0;
 
@@ -382,10 +383,10 @@ function PayrollContent() {
 
           byMonth.forEach((mAtt, ym) => {
             const [yStr, mStr] = ym.split("-");
-            const mDaysInMonth = dayjs(
-              new Date(Number(yStr), Number(mStr) - 1, 1),
-            ).daysInMonth();
-            const mOneDay = mDaysInMonth > 0 ? monthlySalary / mDaysInMonth : 0;
+            const { daysInMonth: mDaysInMonth, sundaysCount: mSundays } =
+              getMonthWorkingInfo(Number(yStr), Number(mStr), holidaysList);
+            const mSalaryDays = Math.max(1, mDaysInMonth - mSundays);
+            const mOneDay = monthlySalary / mSalaryDays;
             const mOneHour = mOneDay > 0 ? mOneDay / 9 : 0;
 
             let mStart = `${ym}-01`;
@@ -1111,7 +1112,10 @@ function PayrollContent() {
                 : `Monthly payroll calculator — ${MONTH_NAMES[selectedMonth - 1]} ${selectedYear}`}
             </h2>
             <small className="muted">
-              1-day salary = Base salary ÷ {monthSummary.daysInMonth} days (
+              1-day salary = Base salary ÷{" "}
+              {Math.max(1, monthSummary.daysInMonth - monthSummary.sundaysCount)}{" "}
+              days ({monthSummary.daysInMonth} days − {monthSummary.sundaysCount}{" "}
+              Sundays in{" "}
               {
                 MONTH_NAMES[
                   selectedMonth === "total"
@@ -1120,8 +1124,8 @@ function PayrollContent() {
                 ]
               }
               ). Overtime rate = 1-day salary ÷ 9 hrs. Formula: (Present +
-              Holidays + Week-offs + Paid Leave + Half Day/2) × 1-day salary +
-              (OT hrs × OT rate).
+              Holidays + Paid Leave + Half Day/2) × 1-day salary + (OT hrs × OT
+              rate).
             </small>
           </div>
           <div className="actions">
