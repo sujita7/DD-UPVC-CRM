@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import dayjs from "dayjs";
 import { App } from "antd";
 import { customerAPI, quotationAPI, invoiceAPI, salesOrderAPI } from "../services/api";
+import ProformaInvoiceTemplate from "../components/ProformaInvoiceTemplate";
 
 function statusPill(s) {
   const x = (s || "").toLowerCase();
@@ -27,6 +28,7 @@ export default function Customers() {
     orders: [],
     invoices: [],
   });
+  const [previewDoc, setPreviewDoc] = useState(null);
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -219,10 +221,31 @@ export default function Customers() {
       return s + Math.min(tot, Math.max(Number(inv.paidAmount) || 0, prSum));
     }, 0);
     const custTotalOutstanding = Math.max(0, custTotalInvoiced - custTotalCollected);
+    const custTotalSqFt = activeInvoices.reduce((sum, inv) => {
+      let items = inv.items || inv.lineItems || [];
+      if (typeof items === "string") {
+        try {
+          items = JSON.parse(items);
+        } catch {
+          items = [];
+        }
+      }
+      if (!Array.isArray(items)) return sum;
+      const invSqFt = items.reduce((acc, it) => {
+        const s = Number(
+          it.sqFt ||
+            it.area ||
+            (it.width && it.height ? (Number(it.width) * Number(it.height)) / 90900 : 0)
+        );
+        return acc + (Number.isFinite(s) ? s : 0) * (Number(it.quantity) || 1);
+      }, 0);
+      return sum + invSqFt;
+    }, 0);
 
     const sections = [
       {
         title: "Quotations",
+        templateType: "quotation",
         items: customerDetails.quotations,
         emptyText: "No quotations found for this customer.",
         getNumber: (it) => it.quotationNumber || "QT",
@@ -233,6 +256,7 @@ export default function Customers() {
       },
       {
         title: "Proforma Invoices",
+        templateType: "proforma",
         items: customerDetails.proformas,
         emptyText: "No proforma invoices found for this customer.",
         getNumber: (it) => it.invoiceNumber || "PI",
@@ -243,6 +267,7 @@ export default function Customers() {
       },
       {
         title: "Sales Orders",
+        templateType: "sales",
         items: customerDetails.orders,
         emptyText: "No sales orders found for this customer.",
         getNumber: (it) => it.orderNumber || "SO",
@@ -253,6 +278,7 @@ export default function Customers() {
       },
       {
         title: "Tax Invoices",
+        templateType: "invoice",
         items: customerDetails.invoices,
         emptyText: "No tax invoices found for this customer.",
         getNumber: (it) => it.invoiceNumber || "INV",
@@ -324,6 +350,16 @@ export default function Customers() {
             </strong>
             <span className="trend">Pending collection</span>
           </div>
+          <div className="card stat">
+            <div className="statrow">
+              <span>Total Sq. Ft</span>
+              <span className="staticon">⊞</span>
+            </div>
+            <strong style={{ color: "var(--blue)" }}>
+              {Number(custTotalSqFt.toFixed(2)).toLocaleString("en-IN")}
+            </strong>
+            <span className="trend">Windows &amp; doors grid area</span>
+          </div>
         </div>
 
         {detailLoading ? (
@@ -370,7 +406,32 @@ export default function Customers() {
                         >
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                             <b style={{ color: "#103567", fontSize: 13.5 }}>{sec.getNumber(it)}</b>
-                            {statusPill(sec.getStatus(it))}
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              {statusPill(sec.getStatus(it))}
+                              <button
+                                type="button"
+                                title={`View ${sec.getNumber(it)} template`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPreviewDoc({ doc: it, type: sec.templateType });
+                                }}
+                                style={{
+                                  background: "#ffffff",
+                                  border: "1px solid #cbd5e1",
+                                  borderRadius: 6,
+                                  padding: "2px 6px",
+                                  cursor: "pointer",
+                                  fontSize: 13,
+                                  lineHeight: 1.2,
+                                  color: "#103567",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                }}
+                              >
+                                👁
+                              </button>
+                            </div>
                           </div>
                           <div style={{ fontSize: 12, color: "#334155" }}>
                             {it.projectName || "—"}
@@ -396,6 +457,18 @@ export default function Customers() {
               </div>
             ))}
           </div>
+        )}
+
+        {previewDoc && (
+          <ProformaInvoiceTemplate
+            quotation={previewDoc.type === "quotation" ? previewDoc.doc : undefined}
+            proforma={previewDoc.type === "proforma" ? previewDoc.doc : undefined}
+            order={previewDoc.type === "sales" ? previewDoc.doc : undefined}
+            invoice={previewDoc.type === "invoice" ? previewDoc.doc : undefined}
+            type={previewDoc.type}
+            onClose={() => setPreviewDoc(null)}
+            onRefresh={() => openCustomerDetail(selectedCustomer)}
+          />
         )}
       </>
     );
@@ -499,10 +572,31 @@ export default function Customers() {
       return s + Math.min(tot, Math.max(Number(inv.paidAmount) || 0, prSum));
     }, 0);
     const custTotalOutstanding = Math.max(0, custTotalInvoiced - custTotalCollected);
+    const custTotalSqFt = activeInvoices.reduce((sum, inv) => {
+      let items = inv.items || inv.lineItems || [];
+      if (typeof items === "string") {
+        try {
+          items = JSON.parse(items);
+        } catch {
+          items = [];
+        }
+      }
+      if (!Array.isArray(items)) return sum;
+      const invSqFt = items.reduce((acc, it) => {
+        const s = Number(
+          it.sqFt ||
+            it.area ||
+            (it.width && it.height ? (Number(it.width) * Number(it.height)) / 90900 : 0)
+        );
+        return acc + (Number.isFinite(s) ? s : 0) * (Number(it.quantity) || 1);
+      }, 0);
+      return sum + invSqFt;
+    }, 0);
 
     const sections = [
       {
         title: "Quotations",
+        templateType: "quotation",
         items: customerDetails.quotations,
         emptyText: "No quotations found for this customer.",
         getNumber: (it) => it.quotationNumber || "QT",
@@ -513,6 +607,7 @@ export default function Customers() {
       },
       {
         title: "Proforma Invoices",
+        templateType: "proforma",
         items: customerDetails.proformas,
         emptyText: "No proforma invoices found for this customer.",
         getNumber: (it) => it.invoiceNumber || "PI",
@@ -523,6 +618,7 @@ export default function Customers() {
       },
       {
         title: "Sales Orders",
+        templateType: "sales",
         items: customerDetails.orders,
         emptyText: "No sales orders found for this customer.",
         getNumber: (it) => it.orderNumber || "SO",
@@ -533,6 +629,7 @@ export default function Customers() {
       },
       {
         title: "Tax Invoices",
+        templateType: "invoice",
         items: customerDetails.invoices,
         emptyText: "No tax invoices found for this customer.",
         getNumber: (it) => it.invoiceNumber || "INV",
@@ -604,6 +701,16 @@ export default function Customers() {
             </strong>
             <span className="trend">Pending collection</span>
           </div>
+          <div className="card stat">
+            <div className="statrow">
+              <span>Total Sq. Ft</span>
+              <span className="staticon">⊞</span>
+            </div>
+            <strong style={{ color: "var(--blue)" }}>
+              {Number(custTotalSqFt.toFixed(2)).toLocaleString("en-IN")}
+            </strong>
+            <span className="trend">Windows &amp; doors grid area</span>
+          </div>
         </div>
 
         {detailLoading ? (
@@ -650,7 +757,32 @@ export default function Customers() {
                         >
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                             <b style={{ color: "#103567", fontSize: 13.5 }}>{sec.getNumber(it)}</b>
-                            {statusPill(sec.getStatus(it))}
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                              {statusPill(sec.getStatus(it))}
+                              <button
+                                type="button"
+                                title={`View ${sec.getNumber(it)} template`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setPreviewDoc({ doc: it, type: sec.templateType });
+                                }}
+                                style={{
+                                  background: "#ffffff",
+                                  border: "1px solid #cbd5e1",
+                                  borderRadius: 6,
+                                  padding: "2px 6px",
+                                  cursor: "pointer",
+                                  fontSize: 13,
+                                  lineHeight: 1.2,
+                                  color: "#103567",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                }}
+                              >
+                                👁
+                              </button>
+                            </div>
                           </div>
                           <div style={{ fontSize: 12, color: "#334155" }}>
                             {it.projectName || "—"}
@@ -676,6 +808,18 @@ export default function Customers() {
               </div>
             ))}
           </div>
+        )}
+
+        {previewDoc && (
+          <ProformaInvoiceTemplate
+            quotation={previewDoc.type === "quotation" ? previewDoc.doc : undefined}
+            proforma={previewDoc.type === "proforma" ? previewDoc.doc : undefined}
+            order={previewDoc.type === "sales" ? previewDoc.doc : undefined}
+            invoice={previewDoc.type === "invoice" ? previewDoc.doc : undefined}
+            type={previewDoc.type}
+            onClose={() => setPreviewDoc(null)}
+            onRefresh={() => openCustomerDetail(selectedCustomer)}
+          />
         )}
       </>
     );
