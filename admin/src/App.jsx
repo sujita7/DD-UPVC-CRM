@@ -3,8 +3,8 @@ import { Spin } from "antd";
 import { useAuth } from "./context/AuthContext";
 import AppLayout from "./components/layout/AppLayout";
 import Login from "./pages/Login";
+import ForgotPassword from "./pages/ForgotPassword";
 import Dashboard from "./pages/Dashboard";
-import AdminPanel from "./pages/AdminPanel";
 import Employees from "./pages/Employees";
 import Attendance from "./pages/Attendance";
 import Payroll from "./pages/Payroll";
@@ -16,6 +16,7 @@ import Invoices from "./pages/Invoices";
 import Quotations from "./pages/Quotations";
 import SalesOrders from "./pages/SalesOrders";
 import Proforma from "./pages/Proforma";
+import Dispatch from "./pages/Dispatch";
 import Settings from "./pages/Settings";
 import Tasks from "./pages/Tasks";
 import Expenses from "./pages/Expenses";
@@ -48,6 +49,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
 
       <Route
         path="/"
@@ -59,7 +61,6 @@ export default function App() {
       >
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<Dashboard />} />
-        <Route path="admin" element={<AdminPanel />} />
         <Route path="employees" element={<Employees />} />
         <Route path="attendance" element={<Attendance />} />
         <Route path="payroll" element={<Payroll />} />
@@ -71,6 +72,7 @@ export default function App() {
         <Route path="quotations" element={<Quotations />} />
         <Route path="sales" element={<SalesOrders />} />
         <Route path="proforma" element={<Proforma />} />
+        <Route path="dispatch" element={<Dispatch />} />
         <Route path="settings" element={<Settings />} />
         <Route path="production" element={<Production />} />
         <Route path="expenses" element={<Expenses />} />

@@ -4,8 +4,8 @@ import { useAuth } from "../../context/AuthContext";
 import logoImg from "../../public/ddupvc-logo.jpeg";
 
 const groups = [
-  { title: "OVERVIEW", items: [["Dashboard","▦","/dashboard"],["Admin Panel","⌘","/admin"]] },
-  { title: "COMMERCIAL", items: [["CRM & Customers","♙","/customers"],["Quotations & Costing","▤","/quotations"],["Sales & Orders","▣","/sales"],["Proforma Invoice","▧","/proforma"]] },
+  { title: "OVERVIEW", items: [["Dashboard","▦","/dashboard"]] },
+  { title: "COMMERCIAL", items: [["CRM & Customers","♙","/customers"],["Quotations & Costing","▤","/quotations"],["Sales & Orders","▣","/sales"],["Proforma Invoice","▧","/proforma"],["Dispatch","⛟","/dispatch"]] },
   { title: "OPERATIONS", items: [["Production","⚙","/production"],["Purchases & Suppliers","⇄","/suppliers"]] },
   { title: "FINANCE", items: [["Invoices & Payments","▧","/invoices"],["Expenses & Accounts","₹","/expenses"]] },
   { title: "PEOPLE", items: [["Employees","♧","/employees"],["Attendance & Leave","◷","/attendance"],["Payroll & Salary","₹","/payroll"],["Advance Payment","₹","/advance-payment"]] },
@@ -63,8 +63,11 @@ export default function AppLayout() {
         </nav>
         <div className="sidefoot">
           <b>DD UPVC Workspace</b>
-          Business operations, connected.
-          <div style={{ marginTop: 10, color: "#7f96b1" }}>● All systems operational</div>
+          {/* Business operations, connected. */}
+          {/* <div style={{ marginTop: 10, color: "#7f96b1" }}>● All systems operational</div> */}
+          <div style={{ marginTop: 6, fontSize: 11, color: "#94a3b8", fontWeight: 500 }}>
+            Design and developed by ARCIOX
+          </div>
         </div>
       </aside>
 
@@ -77,11 +80,7 @@ export default function AppLayout() {
             onClick={() => setSidebarOpen(v => !v)}
             aria-label="Open menu"
           >☰</button>
-          <div className="search">
-            <span>⌕</span>
-            <input placeholder="Search customers, orders, invoices…" aria-label="Search" />
-          </div>
-          <div className="topright">
+          <div className="topright" style={{ marginLeft: "auto" }}>
             <div style={{ position: "relative" }}>
               <div
                 className="profile"

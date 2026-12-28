@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Quotation, Customer, Invoice, CompanySettings } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 import { sendQuotationEmail } from "../services/emailService.js";
+import { ensureSalesOrderForApprovedQuotation } from "../utils/syncQuotationSalesOrder.js";
 
 const router = Router();
 
@@ -80,8 +82,9 @@ router.post("/api/quotations", requireAuth, async (req, res, next) => {
     const customer = await Customer.findById(customerId).lean();
     if (!customer) return res.status(404).json({ error: "NOT_FOUND", message: "Customer not found." });
 
-    const count = await Quotation.countDocuments();
-    const quotationNumber = rest.quotationNumber || `QT-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+    const quotationNumber =
+      rest.quotationNumber ||
+      (await generateNextCode(Quotation, "quotationNumber", `QT-${new Date().getFullYear()}-`, 4));
 
     const quotation = new Quotation({
       quotationNumber,
@@ -101,6 +104,7 @@ router.post("/api/quotations", requireAuth, async (req, res, next) => {
     });
 
     await quotation.save();
+    await ensureSalesOrderForApprovedQuotation(quotation, req.admin?._id);
     return res.status(201).json({ ok: true, quotation });
   } catch (error) {
     return next(error);
@@ -119,12 +123,144 @@ router.put("/api/quotations/:id", requireAuth, async (req, res, next) => {
 
     Object.assign(quotation, req.body);
     await quotation.save();
+    await ensureSalesOrderForApprovedQuotation(quotation, req.admin?._id);
 
     return res.json({ ok: true, quotation });
   } catch (error) {
     return next(error);
   }
 });
+
+async function buildInvoiceFromQuotation(quotation, { invoiceType, prefix, dueDate, overrides = {}, adminId = null }) {
+  const customer = await Customer.findById(quotation.customer).lean();
+
+  let companySettings = null;
+  try {
+    const sList = await CompanySettings.find({}).lean();
+    if (sList && sList.length > 0) companySettings = sList[0];
+  } catch (e) {}
+
+  const invPrefix = prefix || companySettings?.invoicePrefix || "INV-";
+  const invoiceNumber =
+    overrides.invoiceNumber ||
+    (await generateNextCode(Invoice, "invoiceNumber", `${invPrefix}${new Date().getFullYear()}-`, 4));
+
+  const rawItems = quotation.items || quotation.lineItems || [];
+  const items = rawItems.map((it) => ({
+    description: it.description || it.windowType || "Custom Window",
+    windowType: it.windowType || it.description || "",
+    productCode: it.productCode || "",
+    productId: it.productId || "",
+    width: Number(it.width) || 0,
+    height: Number(it.height) || 0,
+    sqFt: Number(it.sqFt) || 0,
+    quantity: Number(it.quantity) || 1,
+    unitPrice: Number(it.unitPrice || it.rate) || 0,
+    rate: Number(it.rate || it.unitPrice) || 0,
+    total: Number(it.total || it.amount) || 0,
+    amount: Number(it.amount || it.total) || 0,
+  }));
+
+  let rawMaterials = quotation.rawMaterials || [];
+  if (typeof rawMaterials === "string") {
+    try { rawMaterials = JSON.parse(rawMaterials); } catch (e) { rawMaterials = []; }
+  }
+
+  let defaultBank = quotation.bankDetails;
+  if (!defaultBank && companySettings?.bankDetails) {
+    let bList = companySettings.bankDetails;
+    if (typeof bList === "string") {
+      try { bList = JSON.parse(bList); } catch (e) { bList = []; }
+    }
+    if (Array.isArray(bList)) {
+      defaultBank = bList.find((b) => b.isDefault) || bList[0] || null;
+    }
+  }
+
+  const totalAmt = Number(quotation.totalAmount || quotation.grandTotal) || 0;
+
+  let paymentsReceived = quotation.paymentsReceived || [];
+  if (typeof paymentsReceived === "string") {
+    try { paymentsReceived = JSON.parse(paymentsReceived); } catch { paymentsReceived = []; }
+  }
+  if (!Array.isArray(paymentsReceived)) paymentsReceived = [];
+
+  const paidAmt = Math.min(
+    totalAmt,
+    paymentsReceived.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+  );
+  const balanceAmt = Math.max(0, totalAmt - paidAmt);
+  const invPayStatus =
+    totalAmt > 0 && balanceAmt === 0
+      ? "paid"
+      : paidAmt > 0
+      ? "partially-paid"
+      : "due";
+
+  const invoice = new Invoice({
+    invoiceNumber,
+    invoiceType,
+    customer: quotation.customer,
+    customerSnapshot: quotation.customerSnapshot || (customer ? {
+      name: customer.name,
+      companyName: customer.companyName,
+      email: customer.email,
+      phone: customer.phone,
+      gstNumber: customer.gstNumber,
+      panNumber: customer.panNumber,
+      billingAddress: customer.billingAddress,
+    } : {}),
+    quotation: quotation._id,
+    quotationNumber: quotation.quotationNumber,
+    projectName: quotation.projectName,
+    location: quotation.location || "",
+    clientAddress: quotation.clientAddress,
+    clientCity: quotation.clientCity,
+    clientState: quotation.clientState,
+    clientGst: quotation.clientGst,
+    companyGstin: quotation.companyGstin || companySettings?.gstin || "",
+    bankDetails: defaultBank,
+    profileSeries: quotation.profileSeries || "INVENTA",
+    glassType: quotation.glassType || "",
+    hardware: quotation.hardware || "",
+    installationIncluded: quotation.installationIncluded !== undefined ? quotation.installationIncluded : true,
+    specifications: quotation.specifications,
+    items,
+    rawMaterials,
+    paymentsReceived,
+    subtotal: Number(quotation.subtotal) || 0,
+    discountPercentage: Number(quotation.discountPercentage) || 0,
+    discountAmount: Number(quotation.discountAmount) || 0,
+    taxPercentage: quotation.taxPercentage !== undefined && quotation.taxPercentage !== null ? Number(quotation.taxPercentage) : 18,
+    taxAmount: Number(quotation.taxAmount) || 0,
+    totalAmount: totalAmt,
+    grandTotal: totalAmt,
+    balanceAmount: balanceAmt,
+    paidAmount: paidAmt,
+    status:
+      quotation.status === "converted"
+        ? "converted"
+        : invoiceType === "proforma"
+        ? paidAmt > 0
+          ? invPayStatus
+          : "draft"
+        : invPayStatus,
+    ...(quotation.status === "converted" && quotation.invoice
+      ? { convertedInvoiceId: quotation.invoice }
+      : {}),
+    paymentStatus: invPayStatus,
+    termsAndConditions: quotation.termsAndConditions,
+    notes: quotation.notes,
+    paymentTerms: quotation.paymentTerms || "net-30",
+    invoiceDate: new Date(),
+    dueDate: dueDate ? new Date(dueDate) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    createdBy: adminId,
+    ...overrides,
+  });
+
+  await invoice.save();
+  return { invoice, totalAmt };
+}
 
 // POST /api/quotations/:id/convert-to-invoice - Convert quotation to invoice
 router.post("/api/quotations/:id/convert-to-invoice", requireAuth, async (req, res, next) => {
@@ -140,111 +276,27 @@ router.post("/api/quotations/:id/convert-to-invoice", requireAuth, async (req, r
       });
     }
 
-    const { dueDate, ...overrides } = req.body || {};
-
-    const customer = await Customer.findById(quotation.customer).lean();
-
-    // Fetch company settings for invoice prefix and default bank
-    let companySettings = null;
-    try {
-      const sList = await CompanySettings.find({}).lean();
-      if (sList && sList.length > 0) companySettings = sList[0];
-    } catch (e) {}
-
-    const invPrefix = companySettings?.invoicePrefix || "INV-";
-    const count = await Invoice.countDocuments();
-    const invoiceNumber = overrides.invoiceNumber || `${invPrefix}${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
-
-    // Normalize window items
-    const rawItems = quotation.items || quotation.lineItems || [];
-    const items = rawItems.map((it) => ({
-      description: it.description || it.windowType || "Custom Window",
-      windowType: it.windowType || it.description || "",
-      productCode: it.productCode || "",
-      productId: it.productId || "",
-      width: Number(it.width) || 0,
-      height: Number(it.height) || 0,
-      sqFt: Number(it.sqFt) || 0,
-      quantity: Number(it.quantity) || 1,
-      unitPrice: Number(it.unitPrice || it.rate) || 0,
-      rate: Number(it.rate || it.unitPrice) || 0,
-      total: Number(it.total || it.amount) || 0,
-      amount: Number(it.amount || it.total) || 0,
-    }));
-
-    let rawMaterials = quotation.rawMaterials || [];
-    if (typeof rawMaterials === "string") {
-      try {
-        rawMaterials = JSON.parse(rawMaterials);
-      } catch (e) {
-        rawMaterials = [];
-      }
-    }
-
-    let defaultBank = quotation.bankDetails;
-    if (!defaultBank && companySettings?.bankDetails) {
-      let bList = companySettings.bankDetails;
-      if (typeof bList === "string") {
-        try { bList = JSON.parse(bList); } catch (e) { bList = []; }
-      }
-      if (Array.isArray(bList)) {
-        defaultBank = bList.find((b) => b.isDefault) || bList[0] || null;
-      }
-    }
-
-    const totalAmt = Number(quotation.totalAmount || quotation.grandTotal) || 0;
-
-    const invoice = new Invoice({
-      invoiceNumber,
-      invoiceType: "tax-invoice",
-      customer: quotation.customer,
-      customerSnapshot: quotation.customerSnapshot || (customer ? {
-        name: customer.name,
-        companyName: customer.companyName,
-        email: customer.email,
-        phone: customer.phone,
-        gstNumber: customer.gstNumber,
-        panNumber: customer.panNumber,
-        billingAddress: customer.billingAddress,
-      } : {}),
+    const existingInvoice = await Invoice.findOne({
       quotation: quotation._id,
-      quotationNumber: quotation.quotationNumber,
-      projectName: quotation.projectName,
-      clientAddress: quotation.clientAddress,
-      clientCity: quotation.clientCity,
-      clientState: quotation.clientState,
-      clientGst: quotation.clientGst,
-      companyGstin: quotation.companyGstin || companySettings?.gstin || "",
-      bankDetails: defaultBank,
-      profileSeries: quotation.profileSeries || "INVENTA",
-      glassType: quotation.glassType || "",
-      hardware: quotation.hardware || "",
-      installationIncluded: quotation.installationIncluded !== undefined ? quotation.installationIncluded : true,
-      specifications: quotation.specifications,
-      items,
-      rawMaterials,
-      subtotal: Number(quotation.subtotal) || 0,
-      discountPercentage: Number(quotation.discountPercentage) || 0,
-      discountAmount: Number(quotation.discountAmount) || 0,
-      taxAmount: Number(quotation.taxAmount) || 0,
-      totalAmount: totalAmt,
-      grandTotal: totalAmt,
-      balanceAmount: totalAmt,
-      paidAmount: 0,
-      status: "unpaid",
-      paymentStatus: "unpaid",
-      termsAndConditions: quotation.termsAndConditions,
-      notes: quotation.notes,
-      paymentTerms: quotation.paymentTerms || "net-30",
-      invoiceDate: new Date(),
-      dueDate: dueDate ? new Date(dueDate) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-      createdBy: req.admin?._id || null,
-      ...overrides,
+      invoiceType: "tax-invoice",
+    }).lean();
+    if (existingInvoice) {
+      return res.status(409).json({
+        error: "CONFLICT",
+        message: `An invoice (${existingInvoice.invoiceNumber}) already exists for this quotation.`,
+        invoiceId: existingInvoice._id,
+      });
+    }
+
+    const { dueDate, ...overrides } = req.body || {};
+    const { invoice, totalAmt } = await buildInvoiceFromQuotation(quotation, {
+      invoiceType: "tax-invoice",
+      dueDate,
+      overrides,
+      adminId: req.admin?._id || null,
     });
 
-    await invoice.save();
-
-    // Mark quotation as converted
+    // Mark quotation and any linked proforma/dispatch as converted
     await Quotation.findByIdAndUpdate(quotation._id, {
       $set: {
         status: "converted",
@@ -252,6 +304,15 @@ router.post("/api/quotations/:id/convert-to-invoice", requireAuth, async (req, r
         convertedAt: new Date(),
       },
     });
+    const linkedDocs = await Invoice.find({ quotation: quotation._id }).lean();
+    for (const doc of linkedDocs) {
+      const t = (doc.invoiceType || "").toLowerCase();
+      if (t === "proforma" || t === "dispatch") {
+        await Invoice.findByIdAndUpdate(doc._id, {
+          $set: { status: "converted", convertedInvoiceId: invoice._id },
+        });
+      }
+    }
 
     // Update customer financial
     if (quotation.customer) {
@@ -261,6 +322,89 @@ router.post("/api/quotations/:id/convert-to-invoice", requireAuth, async (req, r
     }
 
     return res.status(201).json({ ok: true, message: "Quotation converted to invoice.", invoice, quotation });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/quotations/:id/convert-to-proforma - Create a Proforma Invoice from quotation
+router.post("/api/quotations/:id/convert-to-proforma", requireAuth, async (req, res, next) => {
+  try {
+    const quotation = await Quotation.findById(req.params.id).lean();
+    if (!quotation) return res.status(404).json({ error: "NOT_FOUND", message: "Quotation not found." });
+
+    const existingProforma = await Invoice.findOne({ quotation: quotation._id, invoiceType: "proforma" }).lean();
+    if (existingProforma) {
+      return res.status(409).json({
+        error: "CONFLICT",
+        message: `Proforma ${existingProforma.invoiceNumber} already created for this quotation.`,
+        proforma: existingProforma,
+      });
+    }
+
+    const { dueDate, ...overrides } = req.body || {};
+    const { invoice: proforma } = await buildInvoiceFromQuotation(quotation, {
+      invoiceType: "proforma",
+      prefix: "PI-",
+      dueDate,
+      overrides,
+      adminId: req.admin?._id || null,
+    });
+
+    return res.status(201).json({ ok: true, message: "Quotation converted to Proforma Invoice.", proforma });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// POST /api/quotations/:id/unconvert-from-invoice - Revert converted quotation back to approved
+router.post("/api/quotations/:id/unconvert-from-invoice", requireAuth, async (req, res, next) => {
+  try {
+    const quotation = await Quotation.findById(req.params.id).lean();
+    if (!quotation) return res.status(404).json({ error: "NOT_FOUND", message: "Quotation not found." });
+
+    if (quotation.status !== "converted") {
+      return res.status(400).json({ error: "BAD_REQUEST", message: "Quotation is not converted." });
+    }
+
+    if (quotation.invoice) {
+      await Invoice.findByIdAndDelete(quotation.invoice);
+    }
+
+    const totalAmt = Number(quotation.totalAmount || quotation.grandTotal) || 0;
+    if (quotation.customer && totalAmt > 0) {
+      await Customer.findByIdAndUpdate(quotation.customer, {
+        $inc: { "financial.totalInvoiced": -totalAmt },
+      });
+    }
+
+    const updated = await Quotation.findByIdAndUpdate(
+      quotation._id,
+      {
+        $set: {
+          status: "approved",
+          invoice: null,
+          convertedAt: null,
+        },
+      },
+      { new: true }
+    );
+
+    const linkedDocs = await Invoice.find({ quotation: quotation._id }).lean();
+    for (const doc of linkedDocs) {
+      const t = (doc.invoiceType || "").toLowerCase();
+      if (t === "proforma" && (doc.status || "").toLowerCase() === "converted") {
+        await Invoice.findByIdAndUpdate(doc._id, {
+          $set: { status: "draft", convertedInvoiceId: null },
+        });
+      }
+    }
+
+    return res.json({
+      ok: true,
+      message: "Quotation unconverted from invoice.",
+      quotation: updated,
+    });
   } catch (error) {
     return next(error);
   }

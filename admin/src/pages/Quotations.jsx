@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { quotationAPI, customerAPI, productAPI, settingsAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 import ProformaInvoiceTemplate from "../components/ProformaInvoiceTemplate";
+import PaymentsReceivedSection from "../components/PaymentsReceivedSection";
 import { UPVC_WINDOW_DESIGNS, WINDOW_DESIGN_CATEGORIES } from "../data/windowDesigns";
 
 function statusPill(s) {
@@ -69,6 +72,7 @@ export function extractStateString(cust, billing) {
 
 export default function Quotations() {
   const { message, modal } = App.useApp();
+  const location = useLocation();
   const [quotations, setQuotations] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
@@ -92,6 +96,7 @@ export default function Quotations() {
   const [form, setForm] = useState({
     customerId: "",
     projectName: "",
+    location: "",
     clientAddress: "",
     clientCity: "",
     clientState: "",
@@ -108,9 +113,12 @@ export default function Quotations() {
     status: "draft",
     profileSeries: "INVENTA",
     glassType: "",
+    sash: "",
+    mesh: "",
     hardware: "",
     installationIncluded: true,
     discountPercentage: "",
+    taxPercentage: 18,
     termsAndConditions:
       "1. Installation work will be carried out on FOR basis as per finalized scope.\n2. Total project duration shall be 25 to 35 working days, starting after advance payment.\n3. 50% advance, 30% after dispatch (before unloading), and 20% after installation is mandatory.\n4. All payments must be cleared as per schedule to ensure smooth and timely execution.",
     lineItems: [
@@ -127,6 +135,7 @@ export default function Quotations() {
       },
     ],
     rawMaterials: [],
+    paymentsReceived: [],
   });
 
   const fetchQuotations = async () => {
@@ -202,6 +211,16 @@ export default function Quotations() {
     fetchSettings();
   }, []);
 
+  useEffect(() => {
+    const openId = location.state?.openId;
+    if (!openId || quotations.length === 0) return;
+    const match = quotations.find((q) => (q._id || q.id) === openId);
+    if (match) {
+      handleViewOrEdit(match);
+      window.history.replaceState({}, document.title);
+    }
+  }, [location.state, quotations]);
+
   const handleCustomerSelect = (custId) => {
     if (!custId) {
       setForm((prev) => ({
@@ -264,9 +283,13 @@ export default function Quotations() {
       status: "draft",
       profileSeries: "INVENTA",
       glassType: "",
+      sash: "",
+      mesh: "",
       hardware: "",
       installationIncluded: true,
       discountPercentage: "",
+      paymentsReceived: [],
+      taxPercentage: 18,
       termsAndConditions:
         "1. Installation work will be carried out on FOR basis as per finalized scope.\n2. Total project duration shall be 25 to 35 working days, starting after advance payment.\n3. 50% advance, 30% after dispatch (before unloading), and 20% after installation is mandatory.\n4. All payments must be cleared as per schedule to ensure smooth and timely execution.",
       lineItems: [
@@ -372,9 +395,8 @@ export default function Quotations() {
     };
 
     // Series fallback strictly to INVENTA or OPTIMA
-    const seriesVal = SERIES_OPTIONS.includes((quote.profileSeries || "").toUpperCase())
-      ? (quote.profileSeries || "").toUpperCase()
-      : "INVENTA";
+    const rawSeries = (quote.profileSeries || quote.specifications?.series || "").toUpperCase();
+    const seriesVal = SERIES_OPTIONS.includes(rawSeries) ? rawSeries : "INVENTA";
 
     const street = extractAddressString(quote.clientAddress) || extractAddressString(quote.customerSnapshot?.address) || extractAddressString(billing?.street) || extractAddressString(billing?.address) || "";
     const city = quote.clientCity || extractCityString(quote.customerSnapshot || quote.customer, billing);
@@ -383,6 +405,7 @@ export default function Quotations() {
     setForm({
       customerId: custId,
       projectName: quote.projectName || "",
+      location: quote.location || "",
       clientAddress: street,
       clientCity: city,
       clientState: state,
@@ -392,10 +415,14 @@ export default function Quotations() {
       validUntil: quote.validUntil ? dayjs(quote.validUntil).format("YYYY-MM-DD") : dayjs().add(30, "day").format("YYYY-MM-DD"),
       status: quote.status || "draft",
       profileSeries: seriesVal,
-      glassType: quote.glassType || "",
+      glassType: quote.glassType || quote.specifications?.glass || "",
+      sash: quote.specifications?.sash || quote.sash || "",
+      mesh: quote.specifications?.mesh || quote.mesh || "",
       hardware: quote.hardware || "",
+      showPerSqFtRate: quote.specifications?.showPerSqFtRate !== false,
       installationIncluded: quote.installationIncluded !== undefined ? quote.installationIncluded : true,
       discountPercentage: quote.discountPercentage !== undefined && quote.discountPercentage !== null ? quote.discountPercentage : quote.discountValue !== undefined ? quote.discountValue : "",
+      taxPercentage: quote.taxPercentage !== undefined && quote.taxPercentage !== null ? quote.taxPercentage : (quote.taxRate !== undefined && quote.taxRate !== null ? quote.taxRate : 18),
       termsAndConditions:
         quote.termsAndConditions ||
         "1. Installation work will be carried out on FOR basis as per finalized scope.\n2. Total project duration shall be 25 to 35 working days, starting after advance payment.\n3. 50% advance, 30% after dispatch (before unloading), and 20% after installation is mandatory.\n4. All payments must be cleared as per schedule to ensure smooth and timely execution.",
@@ -405,11 +432,19 @@ export default function Quotations() {
         productCode: rm.productCode || "",
         description: rm.description || "",
         meter: rm.meter !== undefined ? rm.meter : "",
-        sqFt: rm.sqFt !== undefined ? rm.sqFt : "",
+        length: rm.length !== undefined ? rm.length : "",
+        packing: rm.packing !== undefined ? rm.packing : "",
         quantity: rm.quantity !== undefined ? rm.quantity : 1,
         rate: rm.rate !== undefined ? rm.rate : rm.unitPrice !== undefined ? rm.unitPrice : "",
         total: Number(rm.total) || 0,
       })),
+      paymentsReceived: (() => {
+        let pr = quote.paymentsReceived;
+        if (typeof pr === "string") {
+          try { pr = JSON.parse(pr); } catch { pr = []; }
+        }
+        return Array.isArray(pr) ? pr : [];
+      })(),
     });
     setViewMode("form");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -538,7 +573,8 @@ export default function Quotations() {
       item.productCode = "";
       item.description = "";
       item.meter = "";
-      item.sqFt = "";
+      item.length = "";
+      item.packing = "";
       item.rate = "";
       item.total = 0;
       updated[idx] = item;
@@ -553,24 +589,15 @@ export default function Quotations() {
     item.productCode = prod.productCode || "";
     item.description = `${prod.name} ${prod.productCode ? `(${prod.productCode})` : ""}`;
 
-    // Auto-populate price per meter
+    // Auto-populate price per meter & length
     const rate = Number(prod.pricePerMeter) > 0 ? Number(prod.pricePerMeter) : Number(prod.pricePerPiece) || 0;
     item.rate = rate;
-    const meter = Number(item.meter) > 0 ? Number(item.meter) : Number(prod.profileLength) || 5.8;
-    item.meter = meter;
+    const lenVal = Number(item.length) > 0 ? Number(item.length) : Number(prod.profileLength) || 5.8;
+    item.length = lenVal;
     const qty = Number(item.quantity) || 1;
-    const sqFt = Number(item.sqFt) || 0;
-
-    let total = 0;
-    if (sqFt > 0) {
-      total = Math.round(sqFt * rate * qty * 10) / 10;
-    } else if (meter > 0) {
-      total = Math.round(meter * rate * qty * 10) / 10;
-    } else {
-      total = Math.round(rate * qty * 10) / 10;
-    }
-
-    item.total = total;
+    const meter = Math.round(lenVal * qty * 100) / 100;
+    item.meter = meter;
+    item.total = meter > 0 ? Math.round(meter * rate * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -578,21 +605,19 @@ export default function Quotations() {
   const handleRawMaterialChange = (idx, field, val) => {
     const updated = [...form.rawMaterials];
     const item = { ...updated[idx], [field]: val };
-    const meter = Number(field === "meter" ? val : item.meter) || 0;
-    const sqFt = Number(field === "sqFt" ? val : item.sqFt) || 0;
     const qty = Number(field === "quantity" ? val : item.quantity) || 1;
-    const rate = Number(field === "rate" ? val : item.rate) || 0;
 
-    let total = 0;
-    if (sqFt > 0) {
-      total = Math.round(sqFt * rate * qty * 10) / 10;
-    } else if (meter > 0) {
-      total = Math.round(meter * rate * qty * 10) / 10;
-    } else {
-      total = Math.round(rate * qty * 10) / 10;
+    if (field === "length" || field === "quantity") {
+      const lenNum = Number(field === "length" ? val : item.length) || 0;
+      if (lenNum > 0) {
+        item.meter = Math.round(lenNum * qty * 100) / 100;
+      }
     }
 
-    item.total = total;
+    const meter = Number(field === "meter" ? val : item.meter) || 0;
+    const rate = Number(field === "rate" ? val : item.rate) || 0;
+
+    item.total = meter > 0 ? Math.round(meter * rate * 10) / 10 : Math.round(rate * qty * 10) / 10;
     updated[idx] = item;
     setForm({ ...form, rawMaterials: updated });
   };
@@ -607,7 +632,8 @@ export default function Quotations() {
           productCode: "",
           description: "",
           meter: "",
-          sqFt: "",
+          length: "",
+          packing: "",
           quantity: 1,
           rate: "",
           total: 0,
@@ -646,7 +672,8 @@ export default function Quotations() {
   const discountPercent = Math.min(100, Math.max(0, Number(form.discountPercentage) || 0));
   const discountAmount = Math.round((grossSubtotal * discountPercent) / 100);
   const taxableSubtotal = grossSubtotal - discountAmount;
-  const tax = Math.round(taxableSubtotal * 0.18);
+  const gstPercent = form.taxPercentage === "" ? 0 : Math.min(100, Math.max(0, Number(form.taxPercentage) || 0));
+  const tax = Math.round((taxableSubtotal * gstPercent) / 100);
   const totalAmount = taxableSubtotal + tax;
 
   const totalSqFt = validWindowLines.reduce(
@@ -678,6 +705,7 @@ export default function Quotations() {
       const payload = {
         customer: form.customerId,
         projectName: form.projectName,
+        location: form.location || "",
         clientAddress: extractAddressString(form.clientAddress),
         clientCity: form.clientCity,
         clientState: form.clientState,
@@ -688,18 +716,24 @@ export default function Quotations() {
         status: form.status,
         profileSeries: form.profileSeries,
         glassType: form.glassType,
+        sash: form.sash,
+        mesh: form.mesh,
         hardware: form.hardware,
         installationIncluded: form.installationIncluded,
         termsAndConditions: form.termsAndConditions,
         specifications: {
           series: form.profileSeries || "INVENTA",
           glass: form.glassType || "10 MM CLEAR TUFF GLASS",
+          sash: form.sash || "79MM SLIDING SASH",
+          mesh: form.mesh || "SS MESH 304G NATURAL",
           hardware: form.hardware || "Standard Package",
+        showPerSqFtRate: form.showPerSqFtRate !== false,
         },
         items: validWindowLines.map((it) => ({
           productId: it.productId,
           productCode: it.productCode,
-          description: it.width && it.height ? `${it.windowType} (${it.width}x${it.height}mm)` : it.windowType || "Window Unit",
+          windowType: it.windowType || "",
+          description: it.windowType || "Window Unit",
           width: Number(it.width) || 0,
           height: Number(it.height) || 0,
           sqFt: Number(it.sqFt) || 0,
@@ -712,7 +746,8 @@ export default function Quotations() {
           productCode: rm.productCode,
           description: rm.description,
           meter: Number(rm.meter) || 0,
-          sqFt: Number(rm.sqFt) || 0,
+          length: rm.length || "",
+          packing: rm.packing || "",
           quantity: Number(rm.quantity) || 1,
           unitPrice: Number(rm.rate) || 0,
           rate: Number(rm.rate) || 0,
@@ -724,8 +759,16 @@ export default function Quotations() {
         discountValue: discountPercent,
         discountPercentage: discountPercent,
         discountAmount,
+        taxPercentage: gstPercent,
         taxAmount: tax,
         totalAmount,
+        paymentsReceived: (form.paymentsReceived || [])
+          .filter((p) => Number(p.amount) > 0 || (p.note && p.note.trim()))
+          .map((p) => ({
+            amount: Number(p.amount) || 0,
+            note: (p.note || "").trim(),
+            date: p.date || dayjs().format("YYYY-MM-DD"),
+          })),
       };
 
       if (editingQuotation) {
@@ -757,13 +800,49 @@ export default function Quotations() {
 
   const handleConvertToInvoice = async () => {
     if (!editingQuotation) return;
+    if (editingQuotation.status === "converted") {
+      if (!window.confirm("Unconvert this quotation from Invoice? This will revert the quotation status to Approved and remove the linked invoice.")) {
+        return;
+      }
+      try {
+        await quotationAPI.unconvertFromInvoice(editingQuotation._id);
+        message.success("Quotation unconverted from Invoice.");
+        setEditingQuotation({ ...editingQuotation, status: "approved", invoice: null });
+        setForm((prev) => ({ ...prev, status: "approved" }));
+        fetchQuotations();
+      } catch (err) {
+        message.error(err.response?.data?.message || "Failed to unconvert quotation.");
+      }
+      return;
+    }
     try {
       await quotationAPI.convertToInvoice(editingQuotation._id);
       message.success("Quotation successfully converted to Invoice!");
       setViewMode("list");
       fetchQuotations();
     } catch (err) {
-      message.error("Failed to convert quotation to invoice.");
+      if (err.response?.status === 409 || err.response?.data?.error === "CONFLICT") {
+        message.warning(err.response?.data?.message || "This quotation is already converted into an invoice.");
+        fetchQuotations();
+      } else {
+        message.error(err.response?.data?.message || "Failed to convert quotation to invoice.");
+      }
+    }
+  };
+
+  const handleConvertToProforma = async () => {
+    if (!editingQuotation) return;
+    try {
+      const res = await quotationAPI.convertToProforma(editingQuotation._id);
+      message.success(res.data?.message || "Quotation converted to Proforma Invoice!");
+      setViewMode("list");
+      fetchQuotations();
+    } catch (err) {
+      if (err.response?.status === 409 || err.response?.data?.error === "CONFLICT") {
+        message.warning(err.response?.data?.message || "Proforma already created for this quotation.");
+      } else {
+        message.error(err.response?.data?.message || "Failed to convert quotation to proforma.");
+      }
     }
   };
 
@@ -797,10 +876,15 @@ export default function Quotations() {
       specifications: {
         series: form.profileSeries || "INVENTA",
         glass: form.glassType || "10 MM CLEAR TUFF GLASS",
+        sash: form.sash || "79MM SLIDING SASH",
+        mesh: form.mesh || "SS MESH 304G NATURAL",
         hardware: form.hardware || "Standard Package",
+        showPerSqFtRate: form.showPerSqFtRate !== false,
       },
       profileSeries: form.profileSeries,
       glassType: form.glassType,
+      sash: form.sash,
+      mesh: form.mesh,
       hardware: form.hardware,
       items: validWindowLines.map((it) => ({
         description: it.windowType || "Custom Window",
@@ -817,6 +901,7 @@ export default function Quotations() {
       grossSubtotal,
       discountPercentage: discountPercent,
       discountAmount,
+      taxPercentage: gstPercent,
       taxAmount: tax,
       totalAmount,
       termsAndConditions: form.termsAndConditions,
@@ -848,23 +933,38 @@ export default function Quotations() {
     setSendingEmail(true);
     try {
       const res = await quotationAPI.send(target._id, { emailTo });
-      modal.success({
-        title: "Quotation Sent Successfully!",
-        content: (
-          <div style={{ paddingTop: 8 }}>
-            <p>
-              The quotation document <b>{target.quotationNumber || ""}</b> has been successfully delivered to:
-            </p>
-            <p style={{ color: "#166534", fontWeight: 700, fontSize: 15, margin: "8px 0" }}>✉ {emailTo}</p>
-            <p style={{ fontSize: 12, color: "#64748b", margin: 0 }}>
-              The client will receive the dynamic window specifications, measurement rate sheet, raw materials, bank details, and terms &amp; conditions in their inbox.
-            </p>
-          </div>
-        ),
-        okText: "Done",
-        okButtonProps: { style: { background: "#103567", borderColor: "#103567" } },
-      });
-      message.success(res.data?.message || `Quotation sent successfully to ${emailTo}`);
+      if (res.data?.emailResult?.sent === false) {
+        message.warning(res.data?.message || "Email could not be delivered to recipient.");
+        modal.warning({
+          title: "Email Dispatch Failed",
+          content: (
+            <div style={{ paddingTop: 8 }}>
+              <p>The system could not deliver the email to <b>{emailTo}</b>.</p>
+              <p style={{ color: "#b91c1c", fontSize: 13 }}>
+                Reason: {res.data?.emailResult?.error || res.data?.emailResult?.reason || "Check SMTP configuration or recipient address"}
+              </p>
+            </div>
+          ),
+        });
+      } else {
+        modal.success({
+          title: "Quotation Sent Successfully!",
+          content: (
+            <div style={{ paddingTop: 8 }}>
+              <p>
+                The quotation document <b>{target.quotationNumber || ""}</b> has been successfully delivered to:
+              </p>
+              <p style={{ color: "#166534", fontWeight: 700, fontSize: 15, margin: "8px 0" }}>✉ {emailTo}</p>
+              <p style={{ fontSize: 12, color: "#64748b", margin: 0 }}>
+                The client will receive the dynamic window specifications, measurement rate sheet, raw materials, bank details, and terms &amp; conditions in their inbox.
+              </p>
+            </div>
+          ),
+          okText: "Done",
+          okButtonProps: { style: { background: "#103567", borderColor: "#103567" } },
+        });
+        message.success(res.data?.message || `Quotation sent successfully to ${emailTo}`);
+      }
       fetchQuotations();
     } catch (err) {
       message.error(err.response?.data?.message || "Failed to send quotation email. Check network or server configuration.");
@@ -884,20 +984,26 @@ export default function Quotations() {
     return (q.status || "draft").toLowerCase() === statusFilter.toLowerCase();
   });
 
-  const totalPipeline = quotations.reduce((acc, q) => acc + (Number(q.totalAmount) || 0), 0);
-  const winRate =
-    quotations.length > 0
-      ? Math.round((quotations.filter((q) => q.status === "approved").length / quotations.length) * 100)
-      : 0;
+  const activePipelineQuotations = quotations.filter(
+    (q) => (q.status || "").toLowerCase() !== "rejected"
+  );
+  const totalPipeline = activePipelineQuotations.reduce(
+    (acc, q) => acc + (Number(q.totalAmount) || 0),
+    0
+  );
+  const convertedQuotationsCount = quotations.filter(
+    (q) => q.status === "converted" || q.status === "approved"
+  ).length;
 
   // ── IF IN FULL-PAGE FORM MODE (NO MODAL OVERLAY) ─────────────────────────────
   if (viewMode === "form") {
+    const isConvertedLocked = editingQuotation?.status === "converted";
     return (
       <div style={{ maxWidth: 1200, margin: "0 auto", paddingBottom: 40 }}>
         {/* Navigation Breadcrumb & Back Bar */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
           <div className="crumb" style={{ marginBottom: 0 }}>
-            ARCIOX <span style={{ margin: "0 6px" }}>/</span> QUOTATIONS <span style={{ margin: "0 6px" }}>/</span>{" "}
+            DD UPVC <span style={{ margin: "0 6px" }}>/</span> QUOTATIONS <span style={{ margin: "0 6px" }}>/</span>{" "}
             <b>{editingQuotation ? `EDIT ${editingQuotation.quotationNumber}` : "NEW WINDOW ESTIMATION"}</b>
           </div>
           <button className="btn" onClick={() => setViewMode("list")}>
@@ -931,24 +1037,57 @@ export default function Quotations() {
             >
               👁 View Quotation Template
             </button>
-            {editingQuotation && (
+            {editingQuotation && !isConvertedLocked && (
               <button className="btn" style={{ color: "var(--red)", borderColor: "#fca5a5" }} onClick={handleDeleteQuotation}>
                 🗑 Delete
               </button>
             )}
             {editingQuotation && (
-              <button className="btn" style={{ color: "var(--blue)", borderColor: "#bfdbfe" }} onClick={handleConvertToInvoice}>
-                ➔ Convert to Invoice
+              <button
+                className="btn"
+                style={{
+                  color: editingQuotation.status === "converted" ? "#b45309" : "var(--blue)",
+                  borderColor: editingQuotation.status === "converted" ? "#fde68a" : "#bfdbfe",
+                  background: editingQuotation.status === "converted" ? "#fffbeb" : "transparent",
+                }}
+                onClick={handleConvertToInvoice}
+                title={editingQuotation.status === "converted" ? "Click to unconvert from invoice" : "Convert to Tax Invoice"}
+              >
+                {editingQuotation.status === "converted" ? "↺ Unconvert from Invoice" : "➔ Convert to Invoice"}
+              </button>
+            )}
+            {editingQuotation && (
+              <button
+                className="btn"
+                style={{
+                  color: "#0f766e",
+                  borderColor: "#99f6e4",
+                  background: "#f0fdfa",
+                }}
+                onClick={handleConvertToProforma}
+                title="Convert to Proforma Invoice"
+              >
+                ➔ Convert to Proforma
               </button>
             )}
             <button className="btn" onClick={() => setViewMode("list")}>
               Cancel
             </button>
-            <button className="btn primary" onClick={handleSaveQuotation} style={{ background: "#103567", borderColor: "#103567" }}>
-              💾 {editingQuotation ? "Save Quotation Changes" : "Draft Quotation"}
-            </button>
+            {!isConvertedLocked && (
+              <button className="btn primary" onClick={handleSaveQuotation} style={{ background: "#103567", borderColor: "#103567" }}>
+                💾 {editingQuotation ? "Save Quotation Changes" : "Draft Quotation"}
+              </button>
+            )}
           </div>
         </div>
+
+        {isConvertedLocked && (
+          <div style={{ background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", padding: "10px 14px", borderRadius: 8, marginBottom: 16, fontSize: 13, fontWeight: 600 }}>
+            🔒 This quotation has been converted to an Invoice and is locked. Click <b>↺ Unconvert from Invoice</b> if you need to make changes.
+          </div>
+        )}
+
+        <fieldset disabled={isConvertedLocked} style={{ border: "none", padding: 0, margin: 0, pointerEvents: isConvertedLocked ? "none" : "auto", opacity: isConvertedLocked ? 0.85 : 1 }}>
 
         {/* Section 1: Customer & Site Details Card */}
         <div className="card" style={{ marginBottom: 20 }}>
@@ -978,6 +1117,14 @@ export default function Quotations() {
                   value={form.projectName}
                   onChange={(e) => setForm({ ...form, projectName: e.target.value })}
                   placeholder="e.g. Green Valley Residence"
+                />
+              </div>
+              <div className="field">
+                <label>Location</label>
+                <input
+                  value={form.location || ""}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  placeholder="e.g. Shahdol / Jabalpur"
                 />
               </div>
               <div className="field">
@@ -1026,6 +1173,11 @@ export default function Quotations() {
                 </select>
               </div>
             </div>
+            <PaymentsReceivedSection
+              paymentsReceived={form.paymentsReceived}
+              onChange={(next) => setForm({ ...form, paymentsReceived: next })}
+              totalAmount={totalAmount}
+            />
           </div>
         </div>
 
@@ -1059,12 +1211,30 @@ export default function Quotations() {
                 />
               </div>
               <div className="field">
-                <label>Hardware Package</label>
+                <label>Sash Specification</label>
                 <input
-                  value={form.hardware}
-                  onChange={(e) => setForm({ ...form, hardware: e.target.value })}
-                  placeholder="e.g. Standard Multi-point Touch Locks"
+                  value={form.sash}
+                  onChange={(e) => setForm({ ...form, sash: e.target.value })}
+                  placeholder="e.g. 79MM SLIDING SASH"
                 />
+              </div>
+              <div className="field">
+                <label>Mesh Specification</label>
+                <input
+                  value={form.mesh}
+                  onChange={(e) => setForm({ ...form, mesh: e.target.value })}
+                  placeholder="e.g. SS MESH 304G NATURAL"
+                />
+              </div>
+              <div className="field">
+                <label>Per Sq. Ft Rate on Template</label>
+                <select
+                  value={form.showPerSqFtRate === false ? "unshow" : "show"}
+                  onChange={(e) => setForm({ ...form, showPerSqFtRate: e.target.value !== "unshow" })}
+                >
+                  <option value="show">Show</option>
+                  <option value="unshow">Unshow</option>
+                </select>
               </div>
               <div className="field" style={{ display: "flex", flexDirection: "column", justifyContent: "center" }}>
                 <label style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8, marginTop: 12 }}>
@@ -1279,7 +1449,8 @@ export default function Quotations() {
                   <th style={{ minWidth: 260 }}>Select Prominance Raw Material</th>
                   <th style={{ minWidth: 180 }}>Profile / Item Description</th>
                   <th style={{ width: 95 }}>Meter (m)</th>
-                  <th style={{ width: 85 }}>Sq. Ft</th>
+                  <th style={{ width: 95 }}>Length</th>
+                  <th style={{ width: 95 }}>Packing</th>
                   <th style={{ width: 85, textAlign: "center" }}>Qty</th>
                   <th style={{ width: 95 }}>Rate (₹)</th>
                   <th style={{ width: 110, textAlign: "right" }}>Amount (₹)</th>
@@ -1339,12 +1510,20 @@ export default function Quotations() {
                       </td>
                       <td>
                         <input
-                          type="number"
-                          step="0.01"
+                          type="text"
                           style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
-                          placeholder="Sq. Ft"
-                          value={rm.sqFt !== undefined ? rm.sqFt : ""}
-                          onChange={(e) => handleRawMaterialChange(idx, "sqFt", e.target.value)}
+                          placeholder="Length"
+                          value={rm.length !== undefined ? rm.length : ""}
+                          onChange={(e) => handleRawMaterialChange(idx, "length", e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
+                          placeholder="Packing"
+                          value={rm.packing !== undefined ? rm.packing : ""}
+                          onChange={(e) => handleRawMaterialChange(idx, "packing", e.target.value)}
                         />
                       </td>
                       <td>
@@ -1384,7 +1563,7 @@ export default function Quotations() {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={9} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
+                    <td colSpan={10} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
                       No raw materials added yet. Click <b>"＋ Add Raw Material"</b> above if this quotation includes separate profile raw materials.
                     </td>
                   </tr>
@@ -1396,7 +1575,7 @@ export default function Quotations() {
                     TOTAL RAW MATERIALS:
                   </td>
                   <td style={{ padding: "10px", color: "#103567" }}>{totalRawMeters.toFixed(2)} m</td>
-                  <td style={{ padding: "10px", color: "#103567" }}>{totalRawSqFt.toFixed(2)} Sq. Ft</td>
+                  <td colSpan={2}></td>
                   <td style={{ padding: "10px", color: "#103567" }}>{totalRawQty} Qty</td>
                   <td style={{ padding: "10px", textAlign: "right" }}>SUBTOTAL:</td>
                   <td style={{ textAlign: "right", padding: "10px", color: "#103567", fontSize: 14 }}>
@@ -1603,6 +1782,7 @@ export default function Quotations() {
                       min="0"
                       max="100"
                       step="0.5"
+                      onWheel={(e) => e.target.blur()}
                       style={{ width: 75, padding: "4px 8px", fontSize: 13, textAlign: "right", borderRadius: 4 }}
                       value={form.discountPercentage !== undefined ? form.discountPercentage : ""}
                       onChange={(e) =>
@@ -1628,9 +1808,43 @@ export default function Quotations() {
                 <span className="muted">Taxable Subtotal:</span>
                 <b>₹{taxableSubtotal.toLocaleString("en-IN")}</b>
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 10, fontSize: 13 }}>
-                <span className="muted">GST (18%):</span>
-                <b>₹{tax.toLocaleString("en-IN")}</b>
+              <div
+                style={{
+                  background: "#fff",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 6,
+                  padding: "8px 12px",
+                  marginBottom: 10,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <label style={{ fontSize: 13, fontWeight: 600, color: "#0f172a", margin: 0 }}>
+                    GST %:
+                  </label>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.5"
+                      onWheel={(e) => e.target.blur()}
+                      style={{ width: 75, padding: "4px 8px", fontSize: 13, textAlign: "right", borderRadius: 4 }}
+                      value={form.taxPercentage !== undefined ? form.taxPercentage : 18}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          taxPercentage: e.target.value === "" ? "" : Math.max(0, Math.min(100, Number(e.target.value))),
+                        })
+                      }
+                      placeholder="18"
+                    />
+                    <span style={{ fontWeight: 600, color: "#475569" }}>%</span>
+                  </div>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 12 }}>
+                  <span className="muted">GST ({gstPercent}%):</span>
+                  <b>₹{tax.toLocaleString("en-IN")}</b>
+                </div>
               </div>
               <div
                 style={{
@@ -1648,6 +1862,8 @@ export default function Quotations() {
             </div>
           </div>
         </div>
+
+        </fieldset>
 
         {/* Bottom Actions Bar */}
         <div
@@ -1680,23 +1896,112 @@ export default function Quotations() {
             >
               👁 View Quotation Template
             </button>
+            {editingQuotation && (
+              <button
+                className="btn"
+                style={{
+                  color: editingQuotation.status === "converted" ? "#b45309" : "var(--blue)",
+                  borderColor: editingQuotation.status === "converted" ? "#fde68a" : "#bfdbfe",
+                  background: editingQuotation.status === "converted" ? "#fffbeb" : "transparent",
+                }}
+                onClick={handleConvertToInvoice}
+                title={editingQuotation.status === "converted" ? "Click to unconvert from invoice" : "Convert to Tax Invoice"}
+              >
+                {editingQuotation.status === "converted" ? "↺ Unconvert from Invoice" : "➔ Convert to Invoice"}
+              </button>
+            )}
+            {editingQuotation && (
+              <button
+                className="btn"
+                style={{
+                  color: "#0f766e",
+                  borderColor: "#99f6e4",
+                  background: "#f0fdfa",
+                }}
+                onClick={handleConvertToProforma}
+                title="Convert to Proforma Invoice"
+              >
+                ➔ Convert to Proforma
+              </button>
+            )}
             <button className="btn" onClick={() => setViewMode("list")}>
               Cancel
             </button>
-            <button className="btn primary" onClick={handleSaveQuotation} style={{ background: "#103567", borderColor: "#103567" }}>
-              💾 {editingQuotation ? "Save Quotation Changes" : "Draft Quotation"}
-            </button>
+            {!isConvertedLocked && (
+              <button className="btn primary" onClick={handleSaveQuotation} style={{ background: "#103567", borderColor: "#103567" }}>
+                💾 {editingQuotation ? "Save Quotation Changes" : "Draft Quotation"}
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Abhishek Jain DD UPVC Quotation Template Preview & Print/Email Modal */}
+        {previewQuotation && (
+          <ProformaInvoiceTemplate
+            quotation={{
+              ...previewQuotation,
+              companyGstin: companySettings?.gstin || (previewQuotation.companyGstin !== "23EVFPG6600A1ZB" ? previewQuotation.companyGstin : "") || previewQuotation.companyGstin || "",
+            }}
+            settings={companySettings}
+            type="quotation"
+            onClose={() => setPreviewQuotation(null)}
+            onRefresh={fetchQuotations}
+          />
+        )}
       </div>
     );
   }
 
   // ── LIST VIEW (DEFAULT REGISTER TABLE) ───────────────────────────────────────
+  const handleExportExcel = () => {
+    const rowsToExport = filteredQuotes.length > 0 ? filteredQuotes : quotations;
+    if (rowsToExport.length === 0) {
+      message.warning("No quotations available to export.");
+      return;
+    }
+    const headers = [
+      "Quotation No",
+      "Customer",
+      "Phone",
+      "Email",
+      "Project / Site",
+      "Quotation Date",
+      "Valid Until",
+      "Profile Series",
+      "Subtotal (INR)",
+      "Discount %",
+      "GST (INR)",
+      "Total Amount (INR)",
+      "Status",
+    ];
+    const rows = rowsToExport.map((q, idx) => {
+      const custName = q.customerSnapshot?.companyName || q.customerSnapshot?.name || q.customer?.companyName || q.customer?.name || "Client";
+      const custPhone = q.customerSnapshot?.phone || q.customer?.phone || "";
+      const custEmail = q.customerSnapshot?.email || q.customer?.email || "";
+      return [
+        q.quotationNumber || `QT-${1001 + idx}`,
+        custName,
+        custPhone,
+        custEmail,
+        q.projectName || "",
+        q.quotationDate ? dayjs(q.quotationDate).format("DD MMM YYYY") : "",
+        q.validUntil ? dayjs(q.validUntil).format("DD MMM YYYY") : "",
+        q.profileSeries || "INVENTA",
+        Number(q.subtotal) || 0,
+        Number(q.discountPercentage ?? q.discountValue) || 0,
+        Number(q.taxAmount) || 0,
+        Number(q.totalAmount) || 0,
+        q.status || "draft",
+      ];
+    });
+    downloadExcelCsv(`quotations-export-${dayjs().format("YYYY-MM-DD")}.csv`, headers, rows);
+    message.success(`Exported ${rowsToExport.length} quotation(s) to Excel CSV.`);
+  };
+
   return (
     <>
       <div className="crumb">
-        ARCIOX <span style={{ margin: "0 6px" }}>/</span> QUOTATIONS
+        DD UPVC <span style={{ margin: "0 6px" }}>/</span> QUOTATIONS
       </div>
       <div className="pagehead">
         <div>
@@ -1704,8 +2009,8 @@ export default function Quotations() {
           <p>DD UPVC Windows dynamic rate sheet, Prominance profile sizing &amp; cost calculator.</p>
         </div>
         <div className="actions">
-          <button className="btn" onClick={() => message.info("Exporting quotations...")}>
-            ⇩ Export
+          <button className="btn" onClick={handleExportExcel}>
+            ⬇ Export Excel
           </button>
           <button className="btn primary" onClick={handleOpenNew}>
             ＋ New quotation
@@ -1728,7 +2033,9 @@ export default function Quotations() {
             <span>Win rate</span>
             <span className="staticon">⚡</span>
           </div>
-          <strong style={{ color: "var(--green)" }}>{winRate}%</strong>
+          <strong style={{ color: "var(--green)" }}>
+            {convertedQuotationsCount} / {quotations.length}
+          </strong>
           <span className="trend">Converted to confirmed orders</span>
         </div>
         <div className="card stat">
@@ -1737,7 +2044,7 @@ export default function Quotations() {
             <span className="staticon">₹</span>
           </div>
           <strong>
-            ₹{(quotations.length ? Math.round(totalPipeline / quotations.length) : 0).toLocaleString("en-IN")}
+            ₹{(activePipelineQuotations.length ? Math.round(totalPipeline / activePipelineQuotations.length) : 0).toLocaleString("en-IN")}
           </strong>
           <span className="trend">Per active proposal</span>
         </div>
@@ -1788,6 +2095,7 @@ export default function Quotations() {
                 <th>Quotation #</th>
                 <th>Client</th>
                 <th>Project Name</th>
+                <th>Location</th>
                 <th>Total Value</th>
                 <th>Status</th>
                 <th>Action</th>
@@ -1812,6 +2120,7 @@ export default function Quotations() {
                       </div>
                     </td>
                     <td>{r.projectName || "Residential Package"}</td>
+                    <td>{r.location || "—"}</td>
                     <td>
                       <b>₹{Number(r.totalAmount || 0).toLocaleString("en-IN")}</b>
                     </td>
@@ -1859,7 +2168,7 @@ export default function Quotations() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan="6">
+                  <td colSpan="7">
                     <div className="emptyhint">
                       <b>No quotations found</b>
                       {loading ? "Loading quotations..." : "Click '+ New quotation' to build a cost estimate."}

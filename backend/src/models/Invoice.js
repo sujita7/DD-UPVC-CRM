@@ -46,7 +46,7 @@ const invoiceSchema = new mongoose.Schema(
     // Type
     invoiceType: {
       type: String,
-      enum: ["tax-invoice", "proforma", "credit-note", "debit-note"],
+      enum: ["tax-invoice", "proforma", "dispatch", "credit-note", "debit-note"],
       default: "tax-invoice",
     },
 

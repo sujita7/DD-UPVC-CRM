@@ -220,9 +220,6 @@ export default function Tasks() {
           </p>
         </div>
         <div className="actions">
-          <button className="btn" onClick={() => message.info("Tasks export prepared.")}>
-            ⇩ Export
-          </button>
           <button className="btn primary" onClick={handleOpenCreateModal}>
             ＋ Create task
           </button>

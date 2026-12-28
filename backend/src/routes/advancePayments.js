@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { AdvancePayment, Employee } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 
 const router = Router();
 
@@ -98,8 +99,7 @@ router.post("/api/advance-payments", requireAuth, async (req, res, next) => {
     const targetMonth = month ? Number(month) : (parsedDate.getMonth() + 1);
     const targetYear = year ? Number(year) : parsedDate.getFullYear();
 
-    const count = await AdvancePayment.countDocuments();
-    const advanceId = `ADV-${targetYear}-${String(count + 1).padStart(4, "0")}`;
+    const advanceId = await generateNextCode(AdvancePayment, "advanceId", `ADV-${targetYear}-`, 4);
 
     const advance = new AdvancePayment({
       advanceId,

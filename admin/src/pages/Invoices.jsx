@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import { App } from "antd";
 import dayjs from "dayjs";
 import { invoiceAPI, customerAPI, productAPI, settingsAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 import ProformaInvoiceTemplate from "../components/ProformaInvoiceTemplate";
+import PaymentsReceivedSection from "../components/PaymentsReceivedSection";
 import { UPVC_WINDOW_DESIGNS, WINDOW_DESIGN_CATEGORIES } from "../data/windowDesigns";
 
 function isFullySettledOrPaid(statusStr) {
@@ -76,6 +79,7 @@ const SERIES_OPTIONS = ["INVENTA", "OPTIMA"];
 
 export default function Invoices() {
   const { message, modal } = App.useApp();
+  const location = useLocation();
   const [invoices, setInvoices] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [products, setProducts] = useState([]);
@@ -98,6 +102,7 @@ export default function Invoices() {
     invoiceNumber: "",
     quotationNumber: "",
     projectName: "",
+    location: "",
     clientAddress: "",
     clientCity: "",
     clientState: "",
@@ -118,9 +123,12 @@ export default function Invoices() {
     paidAmount: 0,
     profileSeries: "INVENTA",
     glassType: "",
+    sash: "",
+    mesh: "",
     hardware: "",
     installationIncluded: true,
     discountPercentage: "",
+    taxPercentage: 18,
     termsAndConditions:
       "1. Goods once sold will not be taken back or exchanged.\n2. Payment strictly as per agreed payment terms.\n3. Warranty valid as per Prominance Profile / DD UPVC manufacturer guidelines.",
     lineItems: [
@@ -137,6 +145,7 @@ export default function Invoices() {
       },
     ],
     rawMaterials: [],
+    paymentsReceived: [],
     notes: "",
   });
 
@@ -144,7 +153,10 @@ export default function Invoices() {
     setLoading(true);
     try {
       const res = await invoiceAPI.list({ limit: 100 });
-      setInvoices(res.data?.invoices || res.data?.data?.invoices || []);
+      const list = (res.data?.invoices || res.data?.data?.invoices || []).filter(
+        (inv) => !["proforma", "dispatch"].includes((inv.invoiceType || "").toLowerCase())
+      );
+      setInvoices(list);
     } catch (err) {
       console.error("Failed to fetch invoices:", err);
     } finally {
@@ -212,6 +224,16 @@ export default function Invoices() {
     fetchProducts();
     fetchSettings();
   }, []);
+
+  useEffect(() => {
+    const openId = location.state?.openId;
+    if (!openId || invoices.length === 0) return;
+    const match = invoices.find((inv) => (inv._id || inv.id) === openId);
+    if (match) {
+      handleViewOrEdit(match);
+      window.history.replaceState({}, document.title);
+    }
+  }, [location.state, invoices]);
 
   const handleCustomerSelect = (custId) => {
     if (!custId) {
@@ -282,11 +304,15 @@ export default function Invoices() {
       paymentStatus: "due",
       paymentTerms: "net-30",
       paidAmount: 0,
+      paymentsReceived: [],
       profileSeries: "INVENTA",
       glassType: "",
+      sash: "",
+      mesh: "",
       hardware: "",
       installationIncluded: true,
       discountPercentage: "",
+      taxPercentage: 18,
       termsAndConditions:
         "1. Goods once sold will not be taken back or exchanged.\n2. Payment strictly as per agreed payment terms.\n3. Warranty valid as per Prominance Profile / DD UPVC manufacturer guidelines.",
       lineItems: [
@@ -405,13 +431,27 @@ export default function Invoices() {
     const invStatus = (inv.paymentStatus === "unpaid" ? "due" : (inv.paymentStatus || inv.status || "due")).toLowerCase();
     const isSettled = isFullySettledOrPaid(invStatus);
     const invTotal = Number(inv.totalAmount || inv.grandTotal || 0);
-    const resolvedInitialPaid = Number(inv.paidAmount) > 0 ? Number(inv.paidAmount) : (isSettled ? invTotal : 0);
+    const parsedPaymentsReceived = (() => {
+      let pr = inv.paymentsReceived;
+      if (typeof pr === "string") {
+        try { pr = JSON.parse(pr); } catch { pr = []; }
+      }
+      return Array.isArray(pr) ? pr : [];
+    })();
+    const prSum = parsedPaymentsReceived.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const resolvedInitialPaid =
+      Number(inv.paidAmount) > 0
+        ? Math.max(0, Number(inv.paidAmount) - prSum)
+        : isSettled
+        ? Math.max(0, invTotal - prSum)
+        : 0;
 
     setForm({
       customerId: custId,
       invoiceNumber: inv.invoiceNumber || "",
       quotationNumber: inv.quotationNumber || inv.quotation?.quotationNumber || "",
       projectName: inv.projectName || "",
+      location: inv.location || "",
       clientAddress: street,
       clientCity: city,
       clientState: state,
@@ -425,10 +465,14 @@ export default function Invoices() {
       paymentTerms: inv.paymentTerms || "net-30",
       paidAmount: resolvedInitialPaid,
       profileSeries: seriesVal,
-      glassType: inv.glassType || "",
+      glassType: inv.glassType || inv.specifications?.glass || "",
+      sash: inv.specifications?.sash || inv.sash || "",
+      mesh: inv.specifications?.mesh || inv.mesh || "",
       hardware: inv.hardware || "",
+      showPerSqFtRate: inv.specifications?.showPerSqFtRate !== false,
       installationIncluded: inv.installationIncluded !== undefined ? inv.installationIncluded : true,
       discountPercentage: inv.discountPercentage !== undefined && inv.discountPercentage !== null ? inv.discountPercentage : inv.discountValue !== undefined ? inv.discountValue : "",
+      taxPercentage: inv.taxPercentage !== undefined && inv.taxPercentage !== null ? inv.taxPercentage : (inv.taxRate !== undefined && inv.taxRate !== null ? inv.taxRate : 18),
       termsAndConditions:
         inv.termsAndConditions ||
         "1. Goods once sold will not be taken back or exchanged.\n2. Payment strictly as per agreed payment terms.\n3. Warranty valid as per Prominance Profile / DD UPVC manufacturer guidelines.",
@@ -438,11 +482,13 @@ export default function Invoices() {
         productCode: rm.productCode || "",
         description: rm.description || "",
         meter: rm.meter !== undefined ? rm.meter : "",
-        sqFt: rm.sqFt !== undefined ? rm.sqFt : "",
+        length: rm.length !== undefined ? rm.length : "",
+        packing: rm.packing !== undefined ? rm.packing : "",
         quantity: rm.quantity !== undefined ? rm.quantity : 1,
         rate: rm.rate !== undefined ? rm.rate : rm.unitPrice !== undefined ? rm.unitPrice : "",
         total: Number(rm.total) || 0,
       })),
+      paymentsReceived: parsedPaymentsReceived,
       notes: inv.notes || "",
     });
 
@@ -541,6 +587,8 @@ export default function Invoices() {
         updated[index].total = Math.round(sq * rate * qty * 10) / 10;
       } else if (rate > 0) {
         updated[index].total = Math.round(rate * qty);
+      } else {
+        updated[index].total = 0;
       }
     }
 
@@ -581,7 +629,8 @@ export default function Invoices() {
         productCode: "",
         description: "",
         meter: "",
-        sqFt: "",
+        length: "",
+        packing: "",
         quantity: 1,
         rate: "",
         total: 0,
@@ -592,17 +641,19 @@ export default function Invoices() {
     const product = products.find((p) => (p._id || p.id) === value);
     if (product) {
       const rate = product.pricePerMeter || product.pricePerPiece || 0;
-      const m = Number(updated[index].meter) || 1;
+      const lenVal = Number(updated[index].length) > 0 ? Number(updated[index].length) : Number(product.profileLength) || 5.8;
       const qty = Number(updated[index].quantity) || 1;
-      const total = Math.round(rate * m * qty);
+      const m = Math.round(lenVal * qty * 100) / 100;
+      const total = Math.round(rate * m * 10) / 10;
 
       updated[index] = {
         ...updated[index],
         productId: product._id || product.id,
         productCode: product.productCode || "",
         description: `${product.name} ${product.productCode ? `(${product.productCode})` : ""}`.trim(),
-        meter: updated[index].meter || 1,
-        sqFt: updated[index].sqFt || "",
+        meter: m,
+        length: lenVal,
+        packing: updated[index].packing || "",
         quantity: qty,
         rate,
         total,
@@ -622,18 +673,24 @@ export default function Invoices() {
     const updated = [...form.rawMaterials];
     updated[index][field] = value;
 
-    if (field === "meter" || field === "rate" || field === "quantity" || field === "sqFt") {
-      const m = Number(field === "meter" ? value : updated[index].meter) || 0;
-      const sq = Number(field === "sqFt" ? value : updated[index].sqFt) || 0;
-      const rate = Number(field === "rate" ? value : updated[index].rate) || 0;
-      const qty = Number(field === "quantity" ? value : updated[index].quantity) || 1;
+    const qty = Number(field === "quantity" ? value : updated[index].quantity) || 1;
+    if (field === "length" || field === "quantity") {
+      const lenNum = Number(field === "length" ? value : updated[index].length) || 0;
+      if (lenNum > 0) {
+        updated[index].meter = Math.round(lenNum * qty * 100) / 100;
+      }
+    }
 
-      if (m > 0 && rate > 0) {
-        updated[index].total = Math.round(m * rate * qty);
-      } else if (sq > 0 && rate > 0) {
-        updated[index].total = Math.round(sq * rate * qty);
-      } else if (rate > 0) {
-        updated[index].total = Math.round(rate * qty);
+    if (field === "meter" || field === "rate" || field === "quantity" || field === "length") {
+      const m = Number(field === "meter" ? value : updated[index].meter) || 0;
+      const rate = Number(field === "rate" ? value : updated[index].rate) || 0;
+
+      if (rate <= 0) {
+        updated[index].total = 0;
+      } else if (m > 0) {
+        updated[index].total = Math.round(m * rate * 10) / 10;
+      } else {
+        updated[index].total = Math.round(rate * qty * 10) / 10;
       }
     }
 
@@ -683,8 +740,20 @@ export default function Invoices() {
   const discountPercent = Number(form.discountPercentage) || 0;
   const discountAmount = Math.round((grossSubtotal * discountPercent) / 100);
   const taxableSubtotal = Math.max(0, grossSubtotal - discountAmount);
-  const tax = Math.round(taxableSubtotal * 0.18);
+  const gstPercent = form.taxPercentage === "" ? 0 : Math.min(100, Math.max(0, Number(form.taxPercentage) || 0));
+  const tax = Math.round((taxableSubtotal * gstPercent) / 100);
   const totalAmount = taxableSubtotal + tax;
+  const paymentsReceivedTotal = (form.paymentsReceived || []).reduce(
+    (acc, p) => acc + (Number(p.amount) || 0),
+    0
+  );
+  const totalPaidWithInstallments =
+    form.paymentStatus === "settle" ||
+    form.paymentStatus === "paid" ||
+    form.status === "settle" ||
+    form.status === "paid"
+      ? totalAmount
+      : Math.min(totalAmount, (Number(form.paidAmount) || 0) + paymentsReceivedTotal);
 
   const handleOpenPreviewFromForm = () => {
     const cust = customers.find((c) => (c._id || c.id) === form.customerId);
@@ -708,6 +777,7 @@ export default function Invoices() {
           }
         : editingInvoice?.customerSnapshot || {},
       projectName: form.projectName,
+      location: form.location || "",
       clientAddress: extractAddressString(form.clientAddress),
       clientCity: form.clientCity,
       clientState: form.clientState,
@@ -717,10 +787,15 @@ export default function Invoices() {
       specifications: {
         series: form.profileSeries || "INVENTA",
         glass: form.glassType || "10 MM CLEAR TUFF GLASS",
+        sash: form.sash || "79MM SLIDING SASH",
+        mesh: form.mesh || "SS MESH 304G NATURAL",
         hardware: form.hardware || "Standard Package",
+        showPerSqFtRate: form.showPerSqFtRate !== false,
       },
       profileSeries: form.profileSeries,
       glassType: form.glassType,
+      sash: form.sash,
+      mesh: form.mesh,
       hardware: form.hardware,
       items: validWindowLines.map((it) => ({
         description: it.windowType || "Custom Window",
@@ -738,6 +813,7 @@ export default function Invoices() {
       grossSubtotal,
       discountPercentage: discountPercent,
       discountAmount,
+      taxPercentage: gstPercent,
       taxAmount: tax,
       totalAmount,
       termsAndConditions: form.termsAndConditions,
@@ -785,9 +861,16 @@ export default function Invoices() {
     if (isSettledOrPaid) {
       resolvedPaidAmount = totalAmount;
     } else if (isPartiallyPaid) {
-      resolvedPaidAmount = Number(form.paidAmount) || 0;
+      resolvedPaidAmount = Math.min(
+        totalAmount,
+        Math.max(0, Number(form.paidAmount) || 0) + paymentsReceivedTotal
+      );
+      if (resolvedPaidAmount <= 0) {
+        message.error("Please enter the Amount Already Paid for Partially Paid status.");
+        return;
+      }
     } else {
-      resolvedPaidAmount = 0;
+      resolvedPaidAmount = Math.min(totalAmount, paymentsReceivedTotal);
     }
     const resolvedBalanceAmount = Math.max(0, totalAmount - resolvedPaidAmount);
 
@@ -796,6 +879,7 @@ export default function Invoices() {
       invoiceNumber: form.invoiceNumber || undefined,
       quotationNumber: form.quotationNumber || undefined,
       projectName: form.projectName,
+      location: form.location || "",
       clientAddress: extractAddressString(form.clientAddress),
       clientCity: form.clientCity,
       clientState: form.clientState,
@@ -811,12 +895,17 @@ export default function Invoices() {
       balanceAmount: resolvedBalanceAmount,
       profileSeries: form.profileSeries,
       glassType: form.glassType,
+      sash: form.sash,
+      mesh: form.mesh,
       hardware: form.hardware,
       installationIncluded: form.installationIncluded,
       specifications: {
         series: form.profileSeries,
         glass: form.glassType,
+        sash: form.sash || "79MM SLIDING SASH",
+        mesh: form.mesh || "SS MESH 304G NATURAL",
         hardware: form.hardware,
+        showPerSqFtRate: form.showPerSqFtRate !== false,
       },
       items: validWindowLines.map((it) => ({
         description: it.windowType || "Custom Window",
@@ -837,9 +926,17 @@ export default function Invoices() {
       grossSubtotal,
       discountPercentage: discountPercent,
       discountAmount,
+      taxPercentage: gstPercent,
       taxAmount: tax,
       totalAmount,
       grandTotal: totalAmount,
+      paymentsReceived: (form.paymentsReceived || [])
+        .filter((p) => Number(p.amount) > 0 || (p.note && p.note.trim()))
+        .map((p) => ({
+          amount: Number(p.amount) || 0,
+          note: (p.note || "").trim(),
+          date: p.date || dayjs().format("YYYY-MM-DD"),
+        })),
       termsAndConditions: form.termsAndConditions,
       notes: form.notes,
     };
@@ -852,9 +949,9 @@ export default function Invoices() {
         await invoiceAPI.create(payload);
         message.success("Invoice created successfully!");
       }
+      await fetchInvoices();
       setViewMode("list");
       setEditingInvoice(null);
-      fetchInvoices();
     } catch (err) {
       message.error(err.response?.data?.message || "Failed to save invoice.");
     }
@@ -894,23 +991,26 @@ export default function Invoices() {
     return current === filter;
   });
 
-  const totalBilled = invoices.reduce((acc, inv) => acc + Number(inv.totalAmount || inv.grandTotal || 0), 0);
-  const totalPaid = invoices.reduce((acc, inv) => {
+  const activeInvoices = invoices.filter(
+    (inv) => (inv.paymentStatus || inv.status || "").toLowerCase().trim() !== "cancelled"
+  );
+  const totalBilled = activeInvoices.reduce((acc, inv) => acc + Number(inv.totalAmount || inv.grandTotal || 0), 0);
+  const totalPaid = activeInvoices.reduce((acc, inv) => {
     const status = (inv.paymentStatus || inv.status || "").toLowerCase().trim();
     const invTotal = Number(inv.totalAmount || inv.grandTotal || 0);
-    const recordedPaid = Number(inv.paidAmount || 0);
+    const recordedPaid = Math.min(invTotal, Math.max(0, Number(inv.paidAmount || 0)));
 
     // 1. Settle or Paid: count full settled amount
     if (isFullySettledOrPaid(status)) {
       return acc + (recordedPaid > 0 ? recordedPaid : invTotal);
     }
 
-    // 2. Partially Paid: only add how much cost is already paid
-    if (isPartiallyPaid(status)) {
+    // 2. Partially Paid (or any non-cancelled invoice with recorded partial payment): add recorded paid amount
+    if (isPartiallyPaid(status) || recordedPaid > 0) {
       return acc + recordedPaid;
     }
 
-    // 3. Due, Unpaid, Draft, Overdue, Cancelled: DO NOT add to Total Collected
+    // 3. Due, Unpaid, Draft, Overdue: DO NOT add to Total Collected
     return acc;
   }, 0);
   const totalDue = Math.max(0, totalBilled - totalPaid);
@@ -929,6 +1029,56 @@ export default function Invoices() {
               <p>Create tax invoices, review fabrication specifications, print documents and track customer settlements.</p>
             </div>
             <div className="actions">
+              <button
+                className="btn"
+                onClick={() => {
+                  const rowsToExport = filteredInvoices.length > 0 ? filteredInvoices : invoices;
+                  if (rowsToExport.length === 0) {
+                    message.warning("No invoices available to export.");
+                    return;
+                  }
+                  const headers = [
+                    "Invoice No",
+                    "Quote Ref",
+                    "Customer",
+                    "Email",
+                    "Project / Site",
+                    "Invoice Date",
+                    "Due Date",
+                    "Subtotal (INR)",
+                    "Discount %",
+                    "GST (INR)",
+                    "Total Amount (INR)",
+                    "Paid Amount (INR)",
+                    "Balance Due (INR)",
+                    "Payment Status",
+                  ];
+                  const rows = rowsToExport.map((r, i) => {
+                    const tot = Number(r.totalAmount || r.grandTotal || 0);
+                    const paid = Number(r.paidAmount || 0);
+                    return [
+                      r.invoiceNumber || `INV-${1001 + i}`,
+                      r.quotationNumber || r.quotation?.quotationNumber || "",
+                      r.customerSnapshot?.companyName || r.customer?.companyName || r.customerSnapshot?.name || r.customer?.name || "Client Business",
+                      r.customerSnapshot?.email || r.customer?.email || "",
+                      r.projectName || r.clientAddress || "",
+                      dayjs(r.invoiceDate || r.createdAt).format("DD MMM YYYY"),
+                      r.dueDate ? dayjs(r.dueDate).format("DD MMM YYYY") : "",
+                      Number(r.subtotal || 0),
+                      Number(r.discountPercentage ?? r.discountValue ?? 0),
+                      Number(r.taxAmount || 0),
+                      tot,
+                      paid,
+                      Math.max(0, tot - paid),
+                      r.paymentStatus || r.status || "due",
+                    ];
+                  });
+                  downloadExcelCsv(`invoices-export-${dayjs().format("YYYY-MM-DD")}.csv`, headers, rows);
+                  message.success(`Exported ${rowsToExport.length} invoice(s) to Excel CSV.`);
+                }}
+              >
+                ⬇ Export Excel
+              </button>
               <button className="btn primary" onClick={handleOpenNew} style={{ background: "#103567", borderColor: "#103567" }}>
                 ＋ Create Tax Invoice
               </button>
@@ -1002,6 +1152,7 @@ export default function Invoices() {
                     <th>Invoice No.</th>
                     <th>Customer</th>
                     <th>Project / Site</th>
+                    <th>Location</th>
                     <th>Invoice Date</th>
                     <th>Due Date</th>
                     <th>Total Amount</th>
@@ -1044,12 +1195,28 @@ export default function Invoices() {
                               {r.projectName || r.clientAddress || "—"}
                             </span>
                           </td>
+                          <td>
+                            <span style={{ fontSize: 12, color: "#334155" }}>
+                              {r.location || "—"}
+                            </span>
+                          </td>
                           <td>{dayjs(r.invoiceDate || r.createdAt).format("DD MMM YYYY")}</td>
                           <td>{r.dueDate ? dayjs(r.dueDate).format("DD MMM YYYY") : "—"}</td>
                           <td>
                             <b style={{ color: "#0f172a", fontSize: 13 }}>
                               ₹{Number(r.totalAmount || r.grandTotal || 0).toLocaleString("en-IN")}
                             </b>
+                            {isPartiallyPaid(r.paymentStatus || r.status) && Number(r.paidAmount) > 0 && (
+                              <div style={{ fontSize: 11, marginTop: 2 }}>
+                                <span style={{ color: "var(--green)" }}>
+                                  Paid: ₹{Number(r.paidAmount).toLocaleString("en-IN")}
+                                </span>
+                                {" · "}
+                                <span style={{ color: "var(--amber)", fontWeight: 600 }}>
+                                  Due: ₹{Math.max(0, Number(r.totalAmount || r.grandTotal || 0) - Number(r.paidAmount)).toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                            )}
                           </td>
                           <td>{statusPill(r.paymentStatus || r.status || "due")}</td>
                           <td>
@@ -1234,6 +1401,14 @@ export default function Invoices() {
                   />
                 </div>
                 <div className="field">
+                  <label>Location</label>
+                  <input
+                    placeholder="e.g. Shahdol / Jabalpur"
+                    value={form.location}
+                    onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  />
+                </div>
+                <div className="field">
                   <label>Site / Street Address</label>
                   <input
                     placeholder="e.g. Kudri Road / Sector 4"
@@ -1266,6 +1441,12 @@ export default function Invoices() {
                   />
                 </div>
               </div>
+              <PaymentsReceivedSection
+                paymentsReceived={form.paymentsReceived}
+                onChange={(next) => setForm({ ...form, paymentsReceived: next })}
+                totalAmount={totalAmount}
+                alreadyPaid={Number(form.paidAmount) || 0}
+              />
             </div>
           </div>
 
@@ -1301,12 +1482,30 @@ export default function Invoices() {
                   />
                 </div>
                 <div className="field">
-                  <label>Hardware Package</label>
+                  <label>Sash Specification</label>
                   <input
-                    value={form.hardware}
-                    onChange={(e) => setForm({ ...form, hardware: e.target.value })}
-                    placeholder="e.g. Standard Multi-point Touch Locks"
+                    value={form.sash}
+                    onChange={(e) => setForm({ ...form, sash: e.target.value })}
+                    placeholder="e.g. 79MM SLIDING SASH"
                   />
+                </div>
+                <div className="field">
+                  <label>Mesh Specification</label>
+                  <input
+                    value={form.mesh}
+                    onChange={(e) => setForm({ ...form, mesh: e.target.value })}
+                    placeholder="e.g. SS MESH 304G NATURAL"
+                  />
+                </div>
+                <div className="field">
+                  <label>Per Sq. Ft Rate on Template</label>
+                  <select
+                    value={form.showPerSqFtRate === false ? "unshow" : "show"}
+                    onChange={(e) => setForm({ ...form, showPerSqFtRate: e.target.value !== "unshow" })}
+                  >
+                    <option value="show">Show</option>
+                    <option value="unshow">Unshow</option>
+                  </select>
                 </div>
                 <div className="field" style={{ display: "flex", flexDirection: "column", justifyContent: "center" }}>
                   <label style={{ cursor: "pointer", display: "flex", alignItems: "center", gap: 8, marginTop: 12 }}>
@@ -1522,7 +1721,8 @@ export default function Invoices() {
                     <th style={{ minWidth: 260 }}>Select Prominance Raw Material</th>
                     <th style={{ minWidth: 180 }}>Profile / Item Description</th>
                     <th style={{ width: 95 }}>Meter (m)</th>
-                    <th style={{ width: 85 }}>Sq. Ft</th>
+                    <th style={{ width: 95 }}>Length</th>
+                    <th style={{ width: 95 }}>Packing</th>
                     <th style={{ width: 85, textAlign: "center" }}>Qty</th>
                     <th style={{ width: 95 }}>Rate (₹)</th>
                     <th style={{ width: 110, textAlign: "right" }}>Amount (₹)</th>
@@ -1582,12 +1782,20 @@ export default function Invoices() {
                         </td>
                         <td>
                           <input
-                            type="number"
-                            step="0.01"
+                            type="text"
                             style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
-                            placeholder="Sq. Ft"
-                            value={rm.sqFt !== undefined ? rm.sqFt : ""}
-                            onChange={(e) => handleRawMaterialChange(idx, "sqFt", e.target.value)}
+                            placeholder="Length"
+                            value={rm.length !== undefined ? rm.length : ""}
+                            onChange={(e) => handleRawMaterialChange(idx, "length", e.target.value)}
+                          />
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            style={{ width: "100%", fontSize: 12, padding: "5px 6px" }}
+                            placeholder="Packing"
+                            value={rm.packing !== undefined ? rm.packing : ""}
+                            onChange={(e) => handleRawMaterialChange(idx, "packing", e.target.value)}
                           />
                         </td>
                         <td style={{ textAlign: "center" }}>
@@ -1626,7 +1834,7 @@ export default function Invoices() {
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={9} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
+                      <td colSpan={10} style={{ textAlign: "center", padding: "16px", color: "#64748b" }}>
                         No raw materials added yet. Click <b>"＋ Add Raw Material"</b> above if this invoice includes separate profile raw materials.
                       </td>
                     </tr>
@@ -1638,7 +1846,7 @@ export default function Invoices() {
                       TOTAL RAW MATERIALS:
                     </td>
                     <td style={{ padding: "10px", color: "#103567" }}>{totalRawMeters.toFixed(2)} m</td>
-                    <td style={{ padding: "10px", color: "#103567" }}>{totalRawSqFt.toFixed(2)} Sq. Ft</td>
+                    <td colSpan={2}></td>
                     <td style={{ padding: "10px", color: "#103567" }}>{totalRawQty} Qty</td>
                     <td style={{ padding: "10px", textAlign: "right" }}>SUBTOTAL:</td>
                     <td style={{ textAlign: "right", padding: "10px", color: "#103567", fontSize: 14 }}>
@@ -1806,6 +2014,7 @@ export default function Invoices() {
                     <label>Amount Already Paid (₹)</label>
                     <input
                       type="number"
+                      onWheel={(e) => e.target.blur()}
                       value={form.paidAmount !== undefined ? form.paidAmount : ""}
                       onChange={(e) => {
                         const val = e.target.value === "" ? "" : Number(e.target.value) || 0;
@@ -1892,6 +2101,7 @@ export default function Invoices() {
                         min="0"
                         max="100"
                         step="0.5"
+                        onWheel={(e) => e.target.blur()}
                         style={{ width: 75, padding: "4px 8px", fontSize: 13, textAlign: "right", borderRadius: 4 }}
                         value={form.discountPercentage !== undefined ? form.discountPercentage : ""}
                         onChange={(e) =>
@@ -1917,9 +2127,43 @@ export default function Invoices() {
                   <span className="muted">Taxable Subtotal:</span>
                   <b>₹{taxableSubtotal.toLocaleString("en-IN")}</b>
                 </div>
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 10, fontSize: 13 }}>
-                  <span className="muted">GST (18%):</span>
-                  <b>₹{tax.toLocaleString("en-IN")}</b>
+                <div
+                  style={{
+                    background: "#fff",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: 6,
+                    padding: "8px 12px",
+                    marginBottom: 10,
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <label style={{ fontSize: 13, fontWeight: 600, color: "#0f172a", margin: 0 }}>
+                      GST %:
+                    </label>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="0.5"
+                        onWheel={(e) => e.target.blur()}
+                        style={{ width: 75, padding: "4px 8px", fontSize: 13, textAlign: "right", borderRadius: 4 }}
+                        value={form.taxPercentage !== undefined ? form.taxPercentage : 18}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            taxPercentage: e.target.value === "" ? "" : Math.max(0, Math.min(100, Number(e.target.value))),
+                          })
+                        }
+                        placeholder="18"
+                      />
+                      <span style={{ fontWeight: 600, color: "#475569" }}>%</span>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 12 }}>
+                    <span className="muted">GST ({gstPercent}%):</span>
+                    <b>₹{tax.toLocaleString("en-IN")}</b>
+                  </div>
                 </div>
                 <div
                   style={{
@@ -1935,16 +2179,16 @@ export default function Invoices() {
                   <strong style={{ color: "#103567" }}>₹{totalAmount.toLocaleString("en-IN")}</strong>
                 </div>
 
-                {Number(form.paidAmount) > 0 && (
+                {totalPaidWithInstallments > 0 && (
                   <div style={{ display: "flex", justifyContent: "space-between", marginTop: 8, fontSize: 13, color: "var(--green)" }}>
                     <span>Amount Paid:</span>
-                    <b>₹{Number(form.paidAmount).toLocaleString("en-IN")}</b>
+                    <b>₹{totalPaidWithInstallments.toLocaleString("en-IN")}</b>
                   </div>
                 )}
-                {Number(form.paidAmount) > 0 && (
+                {totalPaidWithInstallments > 0 && (
                   <div style={{ display: "flex", justifyContent: "space-between", marginTop: 4, fontSize: 14, color: "var(--amber)", fontWeight: 700 }}>
                     <span>Balance Due:</span>
-                    <b>₹{Math.max(0, totalAmount - Number(form.paidAmount)).toLocaleString("en-IN")}</b>
+                    <b>₹{Math.max(0, totalAmount - totalPaidWithInstallments).toLocaleString("en-IN")}</b>
                   </div>
                 )}
               </div>

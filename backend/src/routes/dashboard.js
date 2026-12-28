@@ -72,11 +72,18 @@ router.get("/api/dashboard", requireAuth, async (req, res, next) => {
       Payment.find().sort({ createdAt: -1 }).limit(5),
     ]);
 
-    // 1. Sales & Revenue calculations
+    // 1. Sales & Revenue calculations (exclude cancelled orders & cancelled invoices)
+    const activeNonCancelledOrders = allOrders.filter(
+      (o) => (o.status || "").toLowerCase() !== "cancelled"
+    );
+    const activeNonCancelledInvoices = allInvoices.filter(
+      (i) => (i.status || i.paymentStatus || "").toLowerCase() !== "cancelled"
+    );
+
     let salesThisMonth = 0;
     let salesLastMonth = 0;
 
-    for (const order of allOrders) {
+    for (const order of activeNonCancelledOrders) {
       const d = order.orderDate ? new Date(order.orderDate) : order.createdAt ? new Date(order.createdAt) : null;
       const amt = Number(order.totalAmount || 0);
       if (d) {
@@ -89,7 +96,7 @@ router.get("/api/dashboard", requireAuth, async (req, res, next) => {
     }
 
     if (salesThisMonth === 0) {
-      for (const inv of allInvoices) {
+      for (const inv of activeNonCancelledInvoices) {
         const d = inv.invoiceDate ? new Date(inv.invoiceDate) : inv.createdAt ? new Date(inv.createdAt) : null;
         const amt = Number(inv.totalAmount || inv.grandTotal || 0);
         if (d) {
@@ -104,14 +111,16 @@ router.get("/api/dashboard", requireAuth, async (req, res, next) => {
 
     if (salesThisMonth === 0) {
       salesThisMonth =
-        allOrders.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0) ||
-        allInvoices.reduce((sum, i) => sum + Number(i.totalAmount || i.grandTotal || 0), 0) ||
-        170477;
+        activeNonCancelledOrders.reduce((sum, o) => sum + Number(o.totalAmount || 0), 0) ||
+        activeNonCancelledInvoices.reduce((sum, i) => sum + Number(i.totalAmount || i.grandTotal || 0), 0) ||
+        0;
     }
 
-    let salesGrowth = 12.4;
+    let salesGrowth = 0;
     if (salesLastMonth > 0) {
       salesGrowth = Math.round(((salesThisMonth - salesLastMonth) / salesLastMonth) * 1000) / 10;
+    } else if (salesThisMonth > 0) {
+      salesGrowth = 100;
     }
 
     // 2. Invoices & Receivables
@@ -141,79 +150,101 @@ router.get("/api/dashboard", requireAuth, async (req, res, next) => {
     const ordersInProduction = allOrders.filter((o) => o.status === "in-production");
     const installationsPending = allOrders.filter((o) => o.status === "ready" || o.status === "dispatched");
 
-    // 4. Monthly Revenue 6-month historical chart
+    // 4. Monthly Revenue chart (Last 6 months OR This year)
+    const range = (req.query.range || "6months").toLowerCase();
     const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    const barData = [];
-    for (let i = 5; i >= 0; i--) {
-      const targetDate = new Date(currentYear, currentMonth - i, 1);
-      const tMonth = targetDate.getMonth();
-      const tYear = targetDate.getFullYear();
-      const nextDate = new Date(tYear, tMonth + 1, 1);
+    const rawBars = [];
 
-      let mRevenue = 0;
-      for (const order of allOrders) {
-        const d = order.orderDate ? new Date(order.orderDate) : order.createdAt ? new Date(order.createdAt) : null;
-        if (d && d >= targetDate && d < nextDate) {
-          mRevenue += Number(order.totalAmount || 0);
+    if (range === "year" || range === "this year") {
+      for (let m = 0; m < 12; m++) {
+        const targetDate = new Date(currentYear, m, 1);
+        const nextDate = new Date(currentYear, m + 1, 1);
+        let mRevenue = 0;
+        for (const order of activeNonCancelledOrders) {
+          const d = order.orderDate ? new Date(order.orderDate) : order.createdAt ? new Date(order.createdAt) : null;
+          if (d && d >= targetDate && d < nextDate) {
+            mRevenue += Number(order.totalAmount || 0);
+          }
         }
-      }
-      for (const inv of allInvoices) {
-        const d = inv.invoiceDate ? new Date(inv.invoiceDate) : inv.createdAt ? new Date(inv.createdAt) : null;
-        if (d && d >= targetDate && d < nextDate) {
-          mRevenue += Number(inv.totalAmount || inv.grandTotal || 0);
+        for (const inv of activeNonCancelledInvoices) {
+          const d = inv.invoiceDate ? new Date(inv.invoiceDate) : inv.createdAt ? new Date(inv.createdAt) : null;
+          if (d && d >= targetDate && d < nextDate) {
+            mRevenue += Number(inv.totalAmount || inv.grandTotal || 0);
+          }
         }
+        rawBars.push({ label: monthNames[m], amount: mRevenue });
       }
+    } else {
+      for (let i = 5; i >= 0; i--) {
+        const targetDate = new Date(currentYear, currentMonth - i, 1);
+        const tMonth = targetDate.getMonth();
+        const tYear = targetDate.getFullYear();
+        const nextDate = new Date(tYear, tMonth + 1, 1);
 
-      const baseline = salesThisMonth > 0 ? salesThisMonth : 100000;
-      const height =
-        mRevenue > 0
-          ? Math.min(115, Math.max(35, Math.round((mRevenue / baseline) * 85) + 30))
-          : Math.min(110, 30 + (5 - i) * 14);
-
-      barData.push({
-        label: monthNames[tMonth],
-        amount: mRevenue,
-        h: height,
-      });
+        let mRevenue = 0;
+        for (const order of activeNonCancelledOrders) {
+          const d = order.orderDate ? new Date(order.orderDate) : order.createdAt ? new Date(order.createdAt) : null;
+          if (d && d >= targetDate && d < nextDate) {
+            mRevenue += Number(order.totalAmount || 0);
+          }
+        }
+        for (const inv of activeNonCancelledInvoices) {
+          const d = inv.invoiceDate ? new Date(inv.invoiceDate) : inv.createdAt ? new Date(inv.createdAt) : null;
+          if (d && d >= targetDate && d < nextDate) {
+            mRevenue += Number(inv.totalAmount || inv.grandTotal || 0);
+          }
+        }
+        rawBars.push({ label: monthNames[tMonth], amount: mRevenue });
+      }
     }
 
-    // 5. Order Pipeline stats
-    const totalPipelineItems = Math.max(1, allQuotations.length + allOrders.length);
-    const newEnquiriesCount = allQuotations.filter((q) => q.status === "draft" || !q.status).length || 2;
-    const quoteSentCount = allQuotations.filter((q) => q.status === "sent" || q.status === "approved").length || 3;
-    const confirmedOrdersCount = allOrders.filter((o) => o.status === "confirmed").length || 2;
-    const inProductionCount = ordersInProduction.length || 1;
-    const installationCount = installationsPending.length || 1;
+    const maxBarAmount = Math.max(1, ...rawBars.map((b) => b.amount));
+    const barData = rawBars.map((b) => ({
+      label: b.label,
+      amount: b.amount,
+      h: b.amount > 0 ? Math.min(115, Math.max(24, Math.round((b.amount / maxBarAmount) * 115))) : 8,
+    }));
+
+    // 5. Order Pipeline stats (100% dynamic, no hardcoded fallbacks)
+    const newEnquiriesCount = allQuotations.filter((q) => q.status === "draft" || !q.status).length;
+    const quoteSentCount = allQuotations.filter((q) => q.status === "sent" || q.status === "approved").length;
+    const confirmedOrdersCount = allOrders.filter((o) => o.status === "confirmed").length;
+    const inProductionCount = ordersInProduction.length;
+    const installationCount = installationsPending.length;
+    const totalPipelineItems = Math.max(
+      1,
+      newEnquiriesCount + quoteSentCount + confirmedOrdersCount + inProductionCount + installationCount
+    );
 
     const pipelineData = [
       {
         label: "New enquiries",
         count: newEnquiriesCount,
-        pct: Math.min(100, Math.round((newEnquiriesCount / totalPipelineItems) * 100) + 20),
+        pct: Math.round((newEnquiriesCount / totalPipelineItems) * 100),
         color: "#3978f6",
       },
       {
         label: "Quotation sent",
         count: quoteSentCount,
-        pct: Math.min(100, Math.round((quoteSentCount / totalPipelineItems) * 100) + 15),
+        pct: Math.round((quoteSentCount / totalPipelineItems) * 100),
         color: "#5c8ef4",
       },
       {
         label: "Confirmed",
         count: confirmedOrdersCount,
-        pct: Math.min(100, Math.round((confirmedOrdersCount / totalPipelineItems) * 100) + 10),
+        pct: Math.round((confirmedOrdersCount / totalPipelineItems) * 100),
         color: "#36a887",
       },
       {
         label: "In production",
         count: inProductionCount,
-        pct: Math.min(100, Math.round((inProductionCount / totalPipelineItems) * 100) + 15),
+        pct: Math.round((inProductionCount / totalPipelineItems) * 100),
         color: "#e2a13a",
       },
       {
         label: "Ready / Dispatch",
         count: installationCount,
-        pct: Math.min(100, Math.round((installationCount / totalPipelineItems) * 100) + 10),
+        pct: Math.round((installationCount / totalPipelineItems) * 100),
         color: "#8b70dc",
       },
     ];

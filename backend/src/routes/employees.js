@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Employee } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 
 const router = Router();
 
@@ -97,8 +98,7 @@ router.post("/api/employees", requireAuth, async (req, res, next) => {
         });
       }
     } else {
-      const count = await Employee.countDocuments();
-      data.employeeId = `EMP${String(count + 1).padStart(4, "0")}`;
+      data.employeeId = await generateNextCode(Employee, "employeeId", "EMP", 4);
     }
 
     // Check for duplicate phone
@@ -131,15 +131,16 @@ router.post("/api/employees", requireAuth, async (req, res, next) => {
       aadharNumber: trimmedAadhar,
     };
 
+    // If fullName is provided instead of firstName/lastName
+    if (data.name) {
+      const parts = data.name.trim().split(/\s+/);
+      data.firstName = parts[0] || "";
+      data.lastName = parts.slice(1).join(" ") || "-";
+    }
+
     // If email is empty string, remove it so sparse unique index is not violated
     if (!data.email || !data.email.trim()) {
       delete data.email;
-    }
-    // If fullName is provided instead of firstName/lastName
-    if (data.name && (!data.firstName || !data.lastName)) {
-      const parts = data.name.trim().split(" ");
-      data.firstName = parts[0];
-      data.lastName = parts.slice(1).join(" ") || "-";
     }
     if (data.baseSalary !== undefined && (!data.salary || !data.salary.basic)) {
       data.salary = {
@@ -219,6 +220,12 @@ router.put("/api/employees/:id", requireAuth, async (req, res, next) => {
         ...safeObject(data.documents),
         aadharNumber: trimmedAadhar,
       };
+    }
+
+    if (data.name) {
+      const parts = data.name.trim().split(/\s+/);
+      data.firstName = parts[0] || "";
+      data.lastName = parts.slice(1).join(" ") || "-";
     }
 
     if (!data.email || !data.email.trim()) {

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Expense } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 
 const router = Router();
 
@@ -37,11 +38,13 @@ router.get("/api/expenses", requireAuth, async (req, res, next) => {
 
     const expenses = await Expense.find(query).sort({ expenseDate: -1, createdAt: -1 }).lean();
 
-    // Calculate live financial statistics
+    // Calculate live financial statistics using local calendar comparison
     const now = new Date();
     const currentYear = now.getFullYear();
     const currentMonth = now.getMonth();
-    const todayStr = now.toISOString().slice(0, 10);
+    const todayDate = now.getDate();
+    const todayLocalYMD = `${currentYear}-${String(currentMonth + 1).padStart(2, "0")}-${String(todayDate).padStart(2, "0")}`;
+    const todayISO = now.toISOString().slice(0, 10);
 
     let totalAmount = 0;
     let thisMonthAmount = 0;
@@ -51,15 +54,39 @@ router.get("/api/expenses", requireAuth, async (req, res, next) => {
       const amt = Number(exp.amount) || 0;
       totalAmount += amt;
 
-      if (exp.expenseDate) {
-        const d = new Date(exp.expenseDate);
+      const rawExpDate = exp.expenseDate ? String(exp.expenseDate).slice(0, 10) : "";
+      const d = exp.expenseDate ? new Date(exp.expenseDate) : null;
+      const c = exp.createdAt ? new Date(exp.createdAt) : null;
+
+      // Check if expense is for this month (strictly by expenseDate; fallback to createdAt only if expenseDate missing)
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawExpDate)) {
+        if (rawExpDate.slice(0, 7) === todayLocalYMD.slice(0, 7)) {
+          thisMonthAmount += amt;
+        }
+      } else if (d && !isNaN(d.getTime())) {
         if (d.getFullYear() === currentYear && d.getMonth() === currentMonth) {
           thisMonthAmount += amt;
         }
-        const dStr = d.toISOString().slice(0, 10);
-        if (dStr === todayStr) {
-          todayAmount += amt;
+      } else if (c && !isNaN(c.getTime())) {
+        if (c.getFullYear() === currentYear && c.getMonth() === currentMonth) {
+          thisMonthAmount += amt;
         }
+      }
+
+      // Check if expense is dated today (strictly by expenseDate; fallback to createdAt only if expenseDate missing)
+      let isToday = false;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(rawExpDate)) {
+        isToday = rawExpDate === todayLocalYMD;
+      } else if (d && !isNaN(d.getTime())) {
+        const dLocalYMD = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        isToday = dLocalYMD === todayLocalYMD;
+      } else if (c && !isNaN(c.getTime())) {
+        const cLocalYMD = `${c.getFullYear()}-${String(c.getMonth() + 1).padStart(2, "0")}-${String(c.getDate()).padStart(2, "0")}`;
+        isToday = cLocalYMD === todayLocalYMD;
+      }
+
+      if (isToday) {
+        todayAmount += amt;
       }
     });
 
@@ -105,9 +132,8 @@ router.post("/api/expenses", requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: "VALIDATION_ERROR", message: "Valid expense price/amount is required." });
     }
 
-    const count = await Expense.countDocuments();
     const year = new Date().getFullYear();
-    const expenseId = `EXP-${year}-${String(count + 1).padStart(4, "0")}`;
+    const expenseId = await generateNextCode(Expense, "expenseId", `EXP-${year}-`, 4);
 
     const parsedDate = expenseDate ? new Date(expenseDate) : new Date();
 

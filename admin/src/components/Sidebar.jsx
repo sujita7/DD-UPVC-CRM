@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import "./Sidebar.css"; // will create simple CSS using theme vars
 
 const groups = [
-  { title: "OVERVIEW", items: [["Dashboard","▦"],["Admin Panel","⌘"],["CRM & Customers","♙"],["Quotations & Costing","▤"],["Proforma Invoice","▧"],["Sales & Orders","▣"]] },
+  { title: "OVERVIEW", items: [["Dashboard","▦"],["CRM & Customers","♙"],["Quotations & Costing","▤"],["Proforma Invoice","▧"],["Sales & Orders","▣"]] },
   { title: "OPERATIONS", items: [["Production","⚙"],["Purchases & Suppliers","⇄"]] },
   { title: "FINANCE", items: [["Invoices & Payments","▧"],["Expenses & Accounts","₹"]] },
   { title: "PEOPLE", items: [["Employees","♧"],["Attendance & Leave","◷"],["Payroll & Salary","₹"],["Advance Payment","₹"]] },
@@ -17,10 +17,10 @@ export default function Sidebar() {
   const go = (page) => {
     const routeMap = {
       "Dashboard": "/",
-      "Admin Panel": "/admin",
       "CRM & Customers": "/customers",
       "Quotations & Costing": "/quotations",
       "Proforma Invoice": "/proforma",
+      "Dispatch": "/dispatch",
       "Sales & Orders": "/sales",
       "Production": "/production",
       "Purchases & Suppliers": "/purchases",
@@ -73,6 +73,10 @@ export default function Sidebar() {
       <div className="sidefoot">
         <b>DD UPVC</b>
         <div>Business operations, connected.</div>
+        {/* <div style={{ marginTop: 10, color: "#7f96b1" }}>● All systems operational</div> */}
+        <div style={{ marginTop: 6, fontSize: 11, color: "#94a3b8", fontWeight: 500 }}>
+          Design and developed by ARCIOX
+        </div>
       </div>
     </aside>
   );
@@ -81,7 +85,6 @@ export default function Sidebar() {
 function mapPath(name) {
   const map = {
     "Dashboard": "/",
-    "Admin Panel": "/admin",
     "Employees": "/employees",
     "Attendance & Leave": "/attendance",
     "Payroll & Salary": "/payroll",

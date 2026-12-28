@@ -12,9 +12,11 @@ export function createModel(modelInstance) {
   ModelConstructor.create = (data) => modelInstance.create(data);
   ModelConstructor.find = (filter) => modelInstance.find(filter);
   ModelConstructor.findOne = (filter) => modelInstance.findOne(filter);
+  ModelConstructor.findOneAndUpdate = (filter, data, opts) => modelInstance.findOneAndUpdate(filter, data, opts);
   ModelConstructor.findById = (id) => modelInstance.findById(id);
   ModelConstructor.findByIdAndUpdate = (id, data, opts) => modelInstance.findByIdAndUpdate(id, data, opts);
   ModelConstructor.findByIdAndDelete = (id) => modelInstance.findByIdAndDelete(id);
+  ModelConstructor.findOneAndDelete = (filter) => modelInstance.findOneAndDelete(filter);
   ModelConstructor.deleteOne = (filter) => modelInstance.deleteOne(filter);
   ModelConstructor.deleteMany = (filter) => modelInstance.deleteMany(filter);
   ModelConstructor.countDocuments = (filter) => modelInstance.countDocuments(filter);

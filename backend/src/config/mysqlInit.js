@@ -520,6 +520,7 @@ export async function initMySQLTables(pool) {
     await safeAddColumn("quotations", "clientGst", "VARCHAR(50)");
     await safeAddColumn("quotations", "rawMaterials", "LONGTEXT");
     await safeAddColumn("quotations", "discountPercentage", "DECIMAL(5,2) DEFAULT 0");
+    await safeAddColumn("quotations", "taxPercentage", "DECIMAL(5,2) DEFAULT 18");
 
     await safeAddColumn("invoices", "paymentStatus", "VARCHAR(50) DEFAULT 'due'");
     await safeAddColumn("invoices", "grandTotal", "DECIMAL(15,2) DEFAULT 0");
@@ -534,9 +535,11 @@ export async function initMySQLTables(pool) {
     await safeAddColumn("invoices", "clientState", "VARCHAR(100)");
     await safeAddColumn("invoices", "clientGst", "VARCHAR(50)");
     await safeAddColumn("invoices", "profileSeries", "VARCHAR(50) DEFAULT 'INVENTA'");
+    await safeAddColumn("quotations", "profileSeries", "VARCHAR(50) DEFAULT 'INVENTA'");
     await safeAddColumn("invoices", "glassType", "VARCHAR(100)");
     await safeAddColumn("invoices", "hardware", "VARCHAR(100)");
     await safeAddColumn("invoices", "discountPercentage", "DECIMAL(5,2) DEFAULT 0");
+    await safeAddColumn("invoices", "taxPercentage", "DECIMAL(5,2) DEFAULT 18");
     await safeAddColumn("invoices", "projectName", "VARCHAR(191)");
     await safeAddColumn("invoices", "installationIncluded", "TINYINT(1) DEFAULT 1");
     await safeAddColumn("invoices", "quotationNumber", "VARCHAR(50)");
@@ -546,12 +549,27 @@ export async function initMySQLTables(pool) {
     await safeAddColumn("payrolls", "advanceDeduction", "DECIMAL(15,2) DEFAULT 0");
 
     await safeAddColumn("sales_orders", "productionNotes", "TEXT");
+
+    await safeAddColumn("attendances", "checkInTime", "VARCHAR(20)");
+    await safeAddColumn("attendances", "checkOutTime", "VARCHAR(20)");
     await safeAddColumn("sales_orders", "productionStage", "VARCHAR(100)");
     await safeAddColumn("sales_orders", "supervisorName", "VARCHAR(191)");
     await safeAddColumn("sales_orders", "supervisorSign", "VARCHAR(191)");
     await safeAddColumn("sales_orders", "inspectionDate", "DATETIME");
     await safeAddColumn("sales_orders", "inspectionStatus", "VARCHAR(50) DEFAULT 'Pending'");
     await safeAddColumn("sales_orders", "fulfillmentMeasurement", "VARCHAR(50) DEFAULT 'tentative'");
+    await safeAddColumn("sales_orders", "rawMaterials", "LONGTEXT");
+    await safeAddColumn("sales_orders", "discountPercentage", "DECIMAL(5,2) DEFAULT 0");
+    await safeAddColumn("sales_orders", "discountAmount", "DECIMAL(15,2) DEFAULT 0");
+    await safeAddColumn("sales_orders", "taxPercentage", "DECIMAL(5,2) DEFAULT 18");
+    await safeAddColumn("sales_orders", "paymentsReceived", "LONGTEXT");
+    await safeAddColumn("quotations", "paymentsReceived", "LONGTEXT");
+    await safeAddColumn("invoices", "paymentsReceived", "LONGTEXT");
+    await safeAddColumn("quotations", "location", "VARCHAR(191)");
+    await safeAddColumn("invoices", "location", "VARCHAR(191)");
+    await safeAddColumn("invoices", "convertedInvoiceId", "VARCHAR(36)");
+    await safeAddColumn("invoices", "dispatchedId", "VARCHAR(36)");
+    await safeAddColumn("sales_orders", "location", "VARCHAR(191)");
 
     console.log("✅ All MySQL tables and schema upgrades verified successfully.");
   } finally {

@@ -4,6 +4,7 @@ import dayjs from "dayjs";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { salesOrderAPI, settingsAPI } from "../services/api";
+import { downloadExcelCsv } from "../utils/exportCsv";
 
 // Helper to check if order is in production
 export function isInProduction(status) {
@@ -315,6 +316,44 @@ export default function Production() {
           <p>Fabrication work orders, glass specifications, cutting lists and shop floor fulfillment.</p>
         </div>
         <div className="actions">
+          <button
+            className="btn"
+            onClick={() => {
+              const rowsToExport = filteredOrders.length > 0 ? filteredOrders : orders;
+              if (rowsToExport.length === 0) {
+                message.warning("No production orders available to export.");
+                return;
+              }
+              const headers = [
+                "Order #",
+                "Client",
+                "Phone",
+                "Project / Site",
+                "Order Date",
+                "Target Delivery",
+                "Production Stage",
+                "Inspection Status",
+                "Supervisor",
+                "Order Status",
+              ];
+              const rows = rowsToExport.map((r, i) => [
+                r.orderNumber || `SO-${1001 + i}`,
+                r.customerSnapshot?.companyName || r.customerSnapshot?.name || r.customer?.companyName || "Client",
+                r.customerSnapshot?.phone || r.customer?.phone || "",
+                r.projectName || "Installation",
+                r.orderDate ? dayjs(r.orderDate).format("DD MMM YYYY") : "",
+                r.deliveryDate ? dayjs(r.deliveryDate).format("DD MMM YYYY") : "",
+                r.productionStage || "Profile Cutting",
+                r.inspectionStatus || "Pending",
+                r.supervisorName || "",
+                r.status || "confirmed",
+              ]);
+              downloadExcelCsv(`production-export-${dayjs().format("YYYY-MM-DD")}.csv`, headers, rows);
+              message.success(`Exported ${rowsToExport.length} production order(s) to Excel CSV.`);
+            }}
+          >
+            ⬇ Export Excel
+          </button>
           <button className="btn" onClick={fetchOrders} disabled={loading}>
             ↻ {loading ? "Refreshing..." : "Refresh"}
           </button>

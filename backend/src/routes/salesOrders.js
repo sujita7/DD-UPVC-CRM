@@ -1,12 +1,16 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { SalesOrder, Customer, Quotation } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
+import { syncMissingApprovedQuotationsToSalesOrders } from "../utils/syncQuotationSalesOrder.js";
 
 const router = Router();
 
 // GET /api/sales-orders - List sales orders
 router.get("/api/sales-orders", requireAuth, async (req, res, next) => {
   try {
+    await syncMissingApprovedQuotationsToSalesOrders(req.admin?._id);
+
     const { page = 1, limit = 100, status, customer, search } = req.query;
     const skip = (page - 1) * limit;
 
@@ -30,7 +34,7 @@ router.get("/api/sales-orders", requireAuth, async (req, res, next) => {
 
     const [orders, total] = await Promise.all([
       SalesOrder.find(filter)
-        .sort({ orderDate: -1 })
+        .sort({ orderDate: -1, createdAt: -1 })
         .skip(skip)
         .limit(Number(limit))
         .populate("customer", "name companyName email phone customerId")
@@ -74,24 +78,26 @@ router.post("/api/sales-orders", requireAuth, async (req, res, next) => {
     const customer = await Customer.findById(customerId).lean();
     if (!customer) return res.status(404).json({ error: "NOT_FOUND", message: "Customer not found." });
 
-    const count = await SalesOrder.countDocuments();
-    const orderNumber = rest.orderNumber || `SO-${new Date().getFullYear()}-${String(count + 1).padStart(4, "0")}`;
+    const orderNumber =
+      rest.orderNumber ||
+      (await generateNextCode(SalesOrder, "orderNumber", `SO-${new Date().getFullYear()}-`, 4));
 
     const order = new SalesOrder({
+      ...rest,
       orderNumber,
       customer: customerId,
       customerSnapshot: {
-        name: customer.name,
-        companyName: customer.companyName,
-        email: customer.email,
-        phone: customer.phone,
-        gstNumber: customer.gstNumber,
-        billingAddress: customer.billingAddress,
+        name: customer.name || customer.companyName,
+        companyName: customer.companyName || customer.name,
+        contactPerson: customer.contactPerson || "",
+        email: customer.email || "",
+        phone: customer.phone || "",
+        gstNumber: customer.gstNumber || customer.taxNumber || "",
+        billingAddress: customer.billingAddress || customer.address || "",
       },
       orderDate: rest.orderDate ? new Date(rest.orderDate) : new Date(),
       deliveryDate: rest.deliveryDate ? new Date(rest.deliveryDate) : new Date(Date.now() + 30 * 86400000),
       createdBy: req.admin._id,
-      ...rest,
     });
 
     await order.save();
@@ -107,10 +113,44 @@ router.put("/api/sales-orders/:id", requireAuth, async (req, res, next) => {
     const order = await SalesOrder.findById(req.params.id);
     if (!order) return res.status(404).json({ error: "NOT_FOUND", message: "Sales order not found." });
 
-    Object.assign(order, req.body);
+    const { _id, id, ...updates } = req.body || {};
+    Object.assign(order, updates);
+
+    if (updates.orderDate) {
+      order.orderDate = new Date(updates.orderDate);
+    }
+    if (updates.deliveryDate) {
+      order.deliveryDate = new Date(updates.deliveryDate);
+    }
+
+    const targetCustomerId =
+      typeof order.customer === "object" && order.customer !== null
+        ? order.customer._id || order.customer.id
+        : order.customer;
+
+    if (targetCustomerId) {
+      const cust = await Customer.findById(targetCustomerId).lean();
+      if (cust) {
+        order.customer = targetCustomerId;
+        order.customerSnapshot = {
+          name: cust.name || cust.companyName,
+          companyName: cust.companyName || cust.name,
+          contactPerson: cust.contactPerson || "",
+          email: cust.email || "",
+          phone: cust.phone || "",
+          gstNumber: cust.gstNumber || cust.taxNumber || "",
+          billingAddress: cust.billingAddress || cust.address || "",
+        };
+      }
+    }
+
     await order.save();
 
-    return res.json({ ok: true, order });
+    const updatedOrder = await SalesOrder.findById(order.id || order._id)
+      .populate("customer", "name companyName email phone customerId")
+      .lean();
+
+    return res.json({ ok: true, order: updatedOrder || order });
   } catch (error) {
     return next(error);
   }

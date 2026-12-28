@@ -1,7 +1,9 @@
 import axios from "axios";
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "/api").replace(/\/+$/, "");
+
 const api = axios.create({
-  baseURL: "/api",
+  baseURL: API_BASE_URL,
   withCredentials: true,
   timeout: 30000,
   headers: {
@@ -55,7 +57,9 @@ api.interceptors.response.use(
           isRefreshing = false;
           refreshSubscribers = [];
           localStorage.removeItem("crm_access_token");
-          window.location.href = "/login";
+          if (window.location.pathname !== "/login") {
+            window.location.href = "/login";
+          }
           return Promise.reject(refreshError);
         }
       }
@@ -86,11 +90,14 @@ export const authAPI = {
   me: () => api.get("/me"),
   updateProfile: (data) => api.put("/me", data),
   changePassword: (data) => api.post("/auth/change-password", data),
+  forgotPassword: (data) => api.post("/auth/forgot-password", data),
+  verifyResetOtp: (data) => api.post("/auth/verify-reset-otp", data),
+  resetPassword: (data) => api.post("/auth/reset-password", data),
 };
 
 // Dashboard
 export const dashboardAPI = {
-  getStats: () => api.get("/dashboard"),
+  getStats: (params) => api.get("/dashboard", { params }),
 };
 
 // Employees
@@ -108,6 +115,7 @@ export const attendanceAPI = {
   list: (params) => api.get("/attendance", { params }),
   get: (id) => api.get(`/attendance/${id}`),
   summary: (employeeId, params) => api.get(`/attendance/summary/${employeeId}`, { params }),
+  mark: (data) => api.post("/attendance", data),
   create: (data) => api.post("/attendance", data),
   update: (id, data) => api.put(`/attendance/${id}`, data),
   delete: (id) => api.delete(`/attendance/${id}`),
@@ -123,7 +131,11 @@ export const payrollAPI = {
   delete: (id) => api.delete(`/payroll/${id}`),
   approve: (id) => api.post(`/payroll/${id}/approve`),
   markPaid: (id, data) => api.post(`/payroll/${id}/mark-paid`, data),
+  markAsPaid: (id, data) => api.post(`/payroll/${id}/mark-paid`, data),
+  markUnpaid: (id) => api.post(`/payroll/${id}/mark-unpaid`),
   generateBulk: (data) => api.post("/payroll/generate-bulk", data),
+  bulkGenerate: (data) => api.post("/payroll/generate-bulk", data),
+  sendNotifications: (data) => api.post("/payroll/send-notifications", data),
 };
 
 // Holidays
@@ -171,6 +183,10 @@ export const invoiceAPI = {
   recordPayment: (id, data) => api.post(`/invoices/${id}/record-payment`, data),
   send: (id, data) => api.post(`/invoices/${id}/send`, data),
   cancel: (id) => api.post(`/invoices/${id}/cancel`),
+  convertToInvoice: (id) => api.post(`/invoices/${id}/convert-to-invoice`),
+  unconvertFromInvoice: (id) => api.post(`/invoices/${id}/unconvert-from-invoice`),
+  sendToDispatch: (id) => api.post(`/invoices/${id}/send-to-dispatch`),
+  unsendFromDispatch: (id) => api.post(`/invoices/${id}/unsend-from-dispatch`),
 };
 
 // Quotations
@@ -181,6 +197,8 @@ export const quotationAPI = {
   update: (id, data) => api.put(`/quotations/${id}`, data),
   delete: (id) => api.delete(`/quotations/${id}`),
   convertToInvoice: (id, data) => api.post(`/quotations/${id}/convert-to-invoice`, data),
+  convertToProforma: (id, data) => api.post(`/quotations/${id}/convert-to-proforma`, data),
+  unconvertFromInvoice: (id) => api.post(`/quotations/${id}/unconvert-from-invoice`),
   send: (id, data) => api.post(`/quotations/${id}/send`, data),
 };
 

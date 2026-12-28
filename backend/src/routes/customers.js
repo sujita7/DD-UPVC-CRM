@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
-import { Customer } from "../models/index.js";
+import { Customer, Invoice } from "../models/index.js";
+import { generateNextCode } from "../utils/generateCode.js";
 
 const router = Router();
 
@@ -24,14 +25,51 @@ router.get("/api/customers", requireAuth, async (req, res, next) => {
       ];
     }
 
-    const [customers, total] = await Promise.all([
+    const [customers, total, allInvoices] = await Promise.all([
       Customer.find(filter).sort({ createdAt: -1 }).skip(skip).limit(Number(limit)).lean(),
       Customer.countDocuments(filter),
+      Invoice.find({}).lean(),
     ]);
+
+    const statsMap = {};
+    for (const inv of allInvoices) {
+      const invType = (inv.invoiceType || "").toLowerCase();
+      const status = (inv.status || "").toLowerCase();
+      const payStatus = (inv.paymentStatus || "").toLowerCase();
+      if (invType === "proforma" || invType === "dispatch" || status === "cancelled" || payStatus === "cancelled") continue;
+
+      const custId = String(inv.customer?._id || inv.customer?.id || inv.customer || "");
+      if (!custId) continue;
+
+      const invTotal = Number(inv.totalAmount || inv.grandTotal) || 0;
+      const isPaid = payStatus === "paid" || payStatus === "settle" || payStatus === "settled" || status === "paid" || status === "settle";
+      let pr = inv.paymentsReceived;
+      if (typeof pr === "string") {
+        try { pr = JSON.parse(pr); } catch { pr = []; }
+      }
+      const prSum = Array.isArray(pr) ? pr.reduce((acc, p) => acc + (Number(p.amount) || 0), 0) : 0;
+      const paid = isPaid ? invTotal : Math.min(invTotal, Math.max(Number(inv.paidAmount) || 0, prSum));
+      const balance = Math.max(0, invTotal - paid);
+
+      if (!statsMap[custId]) {
+        statsMap[custId] = { totalInvoiced: 0, totalPaid: 0, outstandingBalance: 0 };
+      }
+      statsMap[custId].totalInvoiced += invTotal;
+      statsMap[custId].totalPaid += paid;
+      statsMap[custId].outstandingBalance += balance;
+    }
+
+    const enrichedCustomers = customers.map((c) => {
+      const cid = String(c._id || c.id || "");
+      return {
+        ...c,
+        financialSummary: statsMap[cid] || { totalInvoiced: 0, totalPaid: 0, outstandingBalance: 0 },
+      };
+    });
 
     return res.json({
       ok: true,
-      customers,
+      customers: enrichedCustomers,
       pagination: { total, page: Number(page), limit: Number(limit), pages: Math.ceil(total / limit) },
     });
   } catch (error) {
@@ -58,8 +96,7 @@ router.post("/api/customers", requireAuth, async (req, res, next) => {
       data.name = data.companyName || "Unnamed Customer";
     }
     if (!data.customerId) {
-      const count = await Customer.countDocuments();
-      data.customerId = `CUST-${String(count + 1).padStart(4, "0")}`;
+      data.customerId = await generateNextCode(Customer, "customerId", "CUST-", 4);
     }
     const customer = new Customer(data);
     await customer.save();
@@ -84,19 +121,12 @@ router.put("/api/customers/:id", requireAuth, async (req, res, next) => {
   }
 });
 
-// DELETE /api/customers/:id (soft delete)
-router.delete("/api/customers/:id", requireAuth, async (req, res, next) => {
-  try {
-    const customer = await Customer.findByIdAndUpdate(
-      req.params.id,
-      { $set: { status: "inactive" } },
-      { new: true }
-    ).lean();
-    if (!customer) return res.status(404).json({ error: "NOT_FOUND", message: "Customer not found." });
-    return res.json({ ok: true, message: "Customer deactivated.", customer });
-  } catch (error) {
-    return next(error);
-  }
+// DELETE /api/customers/:id
+router.delete("/api/customers/:id", requireAuth, async (req, res) => {
+  return res.status(403).json({
+    error: "FORBIDDEN",
+    message: "Customers cannot be deleted to preserve sales orders and invoices. Please mark the customer as inactive instead.",
+  });
 });
 
 export default router;
